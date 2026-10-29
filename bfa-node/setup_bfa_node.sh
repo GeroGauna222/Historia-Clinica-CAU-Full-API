@@ -56,13 +56,23 @@ if [ ! -d "/nucleo/network/keystore" ]; then
 fi
 
 # 7️⃣ Desbloquear cuenta y lanzar nodo
-echo -e "${GREEN}🔓 Desbloqueando cuenta 0x9597A10a33Cf9a30A46Eb01E63Ab1488B25505A3...${NC}"
+#
+# La clave del keystore y la direccion salen del entorno, no del script. Estaban
+# escritas aca, y este repositorio es publico: la clave quedaba a la vista de
+# cualquiera que lo abriera. Se piden como variables y el script se niega a
+# arrancar si faltan, en vez de arrancar con una clave conocida.
+: "${KEYSTORE_PASSWORD:?Definí KEYSTORE_PASSWORD con la clave del keystore}"
+CUENTA_BFA="${ADDRESS_BFA:-0x9597A10a33Cf9a30A46Eb01E63Ab1488B25505A3}"
 
+echo -e "${GREEN}🔓 Desbloqueando cuenta ${CUENTA_BFA}...${NC}"
+
+# printf y no echo: echo agrega un salto de linea que pasa a formar parte de la
+# clave. Y un proceso sustituido, no un archivo, para no dejarla en disco.
 exec geth --datadir /nucleo/network \
   --networkid 47525974938 \
   --http --http.addr 0.0.0.0 --http.port 8545 \
   --http.api eth,net,web3,txpool \
   --http.corsdomain="*" --http.vhosts="*" \
-  --unlock "0x9597A10a33Cf9a30A46Eb01E63Ab1488B25505A3" \
-  --password <(echo "2908") \
+  --unlock "$CUENTA_BFA" \
+  --password <(printf '%s' "$KEYSTORE_PASSWORD") \
   --verbosity 3
