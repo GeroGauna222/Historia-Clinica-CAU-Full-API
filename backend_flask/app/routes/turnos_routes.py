@@ -1292,18 +1292,168 @@ def listar_turnos_grupales():
     return jsonify(payload)
 
 
+def _crear_tanda_anual(data):
+    paciente_id = data.get("paciente_id")
+    fecha_inicio = data.get("fecha_inicio")
+    lineas = data.get("lineas")
+    if not isinstance(lineas, list) or not lineas or not paciente_id or not fecha_inicio:
+        return jsonify({"error": "paciente_id, fecha_inicio y lineas son obligatorios"}), 400
+    try:
+        paciente_id = int(paciente_id)
+    except (TypeError, ValueError):
+        return jsonify({"error": "paciente_id debe ser entero"}), 400
+
+    preparadas = []
+    for indice, linea in enumerate(lineas, start=1):
+        if not isinstance(linea, dict):
+            return jsonify({"error": "linea invalida", "linea": indice}), 400
+        try:
+            grupo_id = int(linea.get("grupo_id"))
+            duracion = int(linea.get("duracion_minutos"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "grupo_id y duracion_minutos deben ser enteros", "linea": indice}), 400
+        if duracion < 5:
+            return jsonify({"error": "duracion_minutos debe ser 5 o mas", "linea": indice}), 400
+        _base, fechas, err = _generar_fechas_tanda_anual(
+            fecha_inicio,
+            linea.get("dias_semana"),
+            linea.get("hora"),
+            linea.get("frecuencia_semanas", 1),
+        )
+        if err:
+            return jsonify({"error": err, "linea": indice}), 400
+        preparadas.append({
+            "linea": indice,
+            "grupo_id": grupo_id,
+            "duracion": timedelta(minutes=duracion),
+            "fechas": fechas,
+            "motivo": linea.get("motivo") or "",
+            "observaciones": linea.get("observaciones"),
+        })
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT id FROM pacientes WHERE id = %s", (paciente_id,))
+        if not cursor.fetchone():
+            return jsonify({"error": "Paciente no encontrado"}), 404
+
+        citas = []
+        ajustes = []
+        for preparada in preparadas:
+            cursor.execute(
+                "SELECT id, es_rehabilitacion FROM grupos_profesionales WHERE id = %s",
+                (preparada["grupo_id"],),
+            )
+            grupo = cursor.fetchone()
+            if not grupo or not grupo.get("es_rehabilitacion"):
+                conn.rollback()
+                return jsonify({"error": "El grupo tiene que ser de rehabilitacion", "linea": preparada["linea"]}), 400
+            for inicio_base in preparada["fechas"]:
+                fin_base = inicio_base + preparada["duracion"]
+                inicio, fin, ajuste, err = _alinear_turno_grupal(inicio_base, fin_base)
+                if err:
+                    conn.rollback()
+                    return jsonify({"error": err, "linea": preparada["linea"]}), 400
+                if ajuste:
+                    ajustes.append(ajuste)
+                citas.append({
+                    "linea": preparada["linea"],
+                    "grupo_id": preparada["grupo_id"],
+                    "inicio": inicio,
+                    "fin": fin,
+                    "motivo": preparada["motivo"],
+                    "observaciones": preparada["observaciones"],
+                })
+
+        hallazgo = _primera_superposicion(citas)
+        if hallazgo:
+            conn.rollback()
+            return jsonify({
+                "error": "Dos lineas de la tanda se superponen en el mismo grupo",
+                "linea": hallazgo["linea"],
+                "horario": _to_db_iso(hallazgo["horario"]),
+            }), 400
+
+        for preparada in preparadas:
+            de_la_linea = [cita for cita in citas if cita["linea"] == preparada["linea"]]
+            inicio_min = min(cita["inicio"] for cita in de_la_linea)
+            fin_max = max(cita["fin"] for cita in de_la_linea)
+            cursor.execute(
+                """
+                SELECT fecha_inicio, fecha_fin
+                FROM turnos_grupales
+                WHERE paciente_id = %s AND grupo_id = %s
+                  AND fecha_inicio < %s AND fecha_fin > %s
+                """,
+                (paciente_id, preparada["grupo_id"], _to_db_iso(fin_max), _to_db_iso(inicio_min)),
+            )
+            existentes = cursor.fetchall()
+            for cita in de_la_linea:
+                for existente in existentes:
+                    if _intervalos_se_superponen(cita["inicio"], cita["fin"], existente["fecha_inicio"], existente["fecha_fin"]):
+                        conn.rollback()
+                        return jsonify({
+                            "error": "El paciente ya tiene un turno superpuesto en este grupo",
+                            "linea": preparada["linea"],
+                            "horario": _to_db_iso(cita["inicio"]),
+                        }), 400
+
+        conteo = {}
+        for cita in citas:
+            cursor.execute(
+                """
+                INSERT INTO turnos_grupales (grupo_id, paciente_id, fecha_inicio, fecha_fin, motivo, creado_por, observaciones)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    cita["grupo_id"],
+                    paciente_id,
+                    _to_db_iso(cita["inicio"]),
+                    _to_db_iso(cita["fin"]),
+                    cita["motivo"],
+                    current_user.id,
+                    cita["observaciones"],
+                ),
+            )
+            conteo[cita["linea"]] = conteo.get(cita["linea"], 0) + 1
+
+        conn.commit()
+        resumen = [
+            {"grupo_id": preparada["grupo_id"], "cantidad_creada": conteo.get(preparada["linea"], 0)}
+            for preparada in preparadas
+        ]
+        payload = {
+            "message": "Tanda anual creada correctamente",
+            "modo": "tanda_anual",
+            "cantidad_creada": sum(item["cantidad_creada"] for item in resumen),
+            "lineas": resumen,
+        }
+        if ajustes:
+            payload["ajustes_horario"] = ajustes
+        return jsonify(payload), 201
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"error": str(e)}), 500
+    finally:
+        cursor.close()
+        conn.close()
+
+
 @bp_turnos.route("/api/turnos/grupales", methods=["POST"])
 @login_required
 @requiere_rol(*ROLES_TURNOS_GRUPALES)
 def crear_turno_grupal():
     data = request.get_json(silent=True) or {}
+    modo = str(data.get("modo", "simple")).strip().lower()
+    if modo == "tanda_anual":
+        return _crear_tanda_anual(data)
     grupo_id = data.get("grupo_id")
     paciente_id = data.get("paciente_id")
     fecha_inicio = data.get("fecha_inicio")
     fecha_fin = data.get("fecha_fin")
     motivo = data.get("motivo", "")
     observaciones = data.get("observaciones")
-    modo = str(data.get("modo", "simple")).strip().lower()
     en_tanda_flag = str(data.get("en_tanda", "0")).strip().lower() in {"1", "true", "yes", "on"}
     es_tanda = modo == "tanda" or en_tanda_flag
 
