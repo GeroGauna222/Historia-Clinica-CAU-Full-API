@@ -268,6 +268,51 @@ def _generar_fechas_tanda(fecha_inicio_raw, raw_weekdays, cantidad_raw, raw_hora
     return fecha_base, fechas, None
 
 
+def _limite_anual(fecha):
+    try:
+        return fecha.replace(year=fecha.year + 1)
+    except ValueError:
+        return fecha.replace(year=fecha.year + 1, day=28)
+
+
+def _generar_fechas_tanda_anual(fecha_inicio_raw, raw_weekdays, raw_hora, frecuencia_semanas=1):
+    fecha_base = _normalize_datetime(_parse_iso_datetime(fecha_inicio_raw))
+    if not fecha_base:
+        return None, None, "Formato de fecha invalido"
+
+    try:
+        frecuencia_semanas = int(frecuencia_semanas)
+    except (TypeError, ValueError):
+        return None, None, "frecuencia_semanas invalida"
+    if frecuencia_semanas not in (1, 2, 3, 4):
+        return None, None, "frecuencia_semanas debe ser 1, 2, 3 o 4"
+
+    weekdays, err = _parse_weekdays(raw_weekdays)
+    if err:
+        return None, None, err
+
+    hora, minuto, err = _parse_batch_time(raw_hora, fecha_base)
+    if err:
+        return None, None, err
+
+    limite = _limite_anual(fecha_base.date())
+    fechas = []
+    cursor_day = fecha_base.date()
+    base_monday = fecha_base.date() - timedelta(days=fecha_base.date().weekday())
+    while cursor_day < limite:
+        candidate = datetime.combine(cursor_day, time(hour=hora, minute=minuto))
+        if candidate.weekday() in weekdays and candidate.date() >= fecha_base.date():
+            candidate_monday = cursor_day - timedelta(days=cursor_day.weekday())
+            weeks_diff = (candidate_monday - base_monday).days // 7
+            if weeks_diff % frecuencia_semanas == 0:
+                fechas.append(candidate)
+        cursor_day += timedelta(days=1)
+
+    if not fechas:
+        return None, None, "No se pudieron generar fechas para la tanda anual"
+    return fecha_base, fechas, None
+
+
 def medico_disponible(usuario_id, fecha_inicio, fecha_fin, turno_excluir_id=None, permitir_solape=False):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)

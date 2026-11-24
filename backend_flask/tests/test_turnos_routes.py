@@ -1082,4 +1082,66 @@ def test_turnos_profesional_completo_director_incluye_grupales(client, monkeypat
     assert "grupal-2" in ids
 
 
+def test_generar_fechas_tanda_anual_lunes_y_miercoles():
+    from app.routes.turnos_routes import _generar_fechas_tanda_anual
+
+    _fecha_base, fechas, err = _generar_fechas_tanda_anual(
+        fecha_inicio_raw="2026-11-24",
+        raw_weekdays=[0, 2],
+        raw_hora="09:00",
+        frecuencia_semanas=1,
+    )
+
+    assert err is None
+    assert fechas[0].strftime("%Y-%m-%d %H:%M") == "2026-11-25 09:00"
+    assert fechas[-1].strftime("%Y-%m-%d %H:%M") == "2027-11-22 09:00"
+    assert len(fechas) == 104
+    assert all(item.strftime("%Y-%m-%d") != "2027-11-24" for item in fechas)
+
+
+def test_generar_fechas_tanda_anual_cada_dos_semanas_salta_la_semana_intermedia():
+    from app.routes.turnos_routes import _generar_fechas_tanda_anual
+
+    _fecha_base, fechas, err = _generar_fechas_tanda_anual(
+        fecha_inicio_raw="2026-11-24",
+        raw_weekdays=[0],
+        raw_hora="09:00",
+        frecuencia_semanas=2,
+    )
+
+    assert err is None
+    assert fechas[0].strftime("%Y-%m-%d") == "2026-12-07"
+    assert "2026-11-30" not in {item.strftime("%Y-%m-%d") for item in fechas}
+
+
+def test_generar_fechas_tanda_anual_29_de_febrero_corta_el_28():
+    from app.routes.turnos_routes import _generar_fechas_tanda_anual
+
+    _fecha_base, fechas, err = _generar_fechas_tanda_anual(
+        fecha_inicio_raw="2024-02-29",
+        raw_weekdays=[0],
+        raw_hora="09:00",
+        frecuencia_semanas=1,
+    )
+
+    assert err is None
+    assert fechas[0].strftime("%Y-%m-%d") == "2024-03-04"
+    assert fechas[-1].strftime("%Y-%m-%d") == "2025-02-24"
+    assert all(item.date().isoformat() < "2025-02-28" for item in fechas)
+
+
+def test_generar_fechas_tanda_anual_rechaza_frecuencia_fuera_de_rango():
+    from app.routes.turnos_routes import _generar_fechas_tanda_anual
+
+    _fecha_base, fechas, err = _generar_fechas_tanda_anual(
+        fecha_inicio_raw="2026-11-24",
+        raw_weekdays=[0],
+        raw_hora="09:00",
+        frecuencia_semanas=5,
+    )
+
+    assert fechas is None
+    assert "frecuencia" in err.lower()
+
+
 
