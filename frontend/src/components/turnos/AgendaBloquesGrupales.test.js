@@ -483,14 +483,53 @@ describe('AgendaBloquesGrupales', () => {
             })
         );
 
+        vi.mocked(turnosService.consultarBajaGrupal).mockResolvedValue({
+            data: {
+                cantidad: 10,
+                alcance: 'posteriores_del_grupo',
+                grupo_nombre: 'Módulo 3 · Comunicación (CAA)',
+                paciente_nombre: 'Ríos Benjamín'
+            }
+        });
+        vi.mocked(turnosService.eliminarGrupal).mockResolvedValue({
+            data: { message: 'Turno grupal eliminado', cantidad_eliminada: 8 }
+        });
+
         await wrapper.find('[data-testid="paciente-row-11"]').trigger('click');
         await flushPromises();
-
         const deleteBtn = wrapper.findAll('[data-testid="modal-dialog"] button').find((b) => b.text().includes('Eliminar'));
         await deleteBtn.trigger('click');
         await flushPromises();
 
+        expect(turnosService.eliminarGrupal).not.toHaveBeenCalled();
+        const confirmacion = wrapper.find('[data-testid="confirmacion-baja"]');
+        expect(confirmacion.text()).toContain('10');
+        expect(confirmacion.text()).toContain('Ríos Benjamín');
+        expect(confirmacion.text()).toContain('Módulo 3 · Comunicación (CAA)');
+
+        await wrapper.find('[data-testid="btn-cancelar-baja"]').trigger('click');
+        expect(turnosService.eliminarGrupal).not.toHaveBeenCalled();
+
+        const deleteOtraVez = wrapper.findAll('[data-testid="modal-dialog"] button').find((b) => b.text().includes('Eliminar'));
+        await deleteOtraVez.trigger('click');
+        await flushPromises();
+        await wrapper.find('[data-testid="btn-confirmar-baja"]').trigger('click');
+        await flushPromises();
         expect(turnosService.eliminarGrupal).toHaveBeenCalledWith(11);
+    });
+
+    it('en FKT eliminar saca solo el turno abierto', async () => {
+        vi.mocked(turnosService.eliminarGrupal).mockResolvedValue({ data: { message: 'ok', cantidad_eliminada: 1 } });
+        const wrapper = await mountComponent({ modo: 'fkt' });
+
+        await wrapper.find('[data-testid="paciente-row-201"]').trigger('click');
+        await flushPromises();
+        const deleteBtn = wrapper.findAll('[data-testid="modal-dialog"] button').find((b) => b.text().includes('Eliminar'));
+        await deleteBtn.trigger('click');
+        await flushPromises();
+
+        expect(turnosService.consultarBajaGrupal).not.toHaveBeenCalled();
+        expect(turnosService.eliminarGrupal).toHaveBeenCalledWith(201);
     });
 
     it('en rehabilitación la tanda arma varias líneas y envía tanda_anual', async () => {

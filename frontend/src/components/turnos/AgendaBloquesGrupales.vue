@@ -115,6 +115,13 @@ function lineaTandaVacia(hora = '') {
 }
 const lineasTanda = ref([lineaTandaVacia()]);
 const errorTandaAnual = ref('');
+const confirmacionBaja = ref(null);
+const confirmacionBajaVisible = computed({
+    get: () => confirmacionBaja.value !== null,
+    set: (valor) => {
+        if (!valor) confirmacionBaja.value = null;
+    }
+});
 
 function pad(n) {
     return String(n).padStart(2, '0');
@@ -728,6 +735,46 @@ async function eliminarTurno() {
         toast.add({ severity: 'success', summary: 'Turno eliminado', detail: 'El turno grupal fue eliminado.', life: 3000 });
     } catch (e) {
         console.error(e);
+        toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo eliminar el turno.', life: 4000 });
+    } finally {
+        eliminando.value = false;
+    }
+}
+
+async function pedirBaja() {
+    if (!seleccionado.value) return;
+    if (!seleccionado.value.es_rehabilitacion) {
+        await eliminarTurno();
+        return;
+    }
+    try {
+        const res = await turnosService.consultarBajaGrupal(seleccionado.value.id);
+        confirmacionBaja.value = {
+            cantidad: res.data.cantidad,
+            paciente: res.data.paciente_nombre,
+            grupo: res.data.grupo_nombre
+        };
+    } catch (e) {
+        toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo preparar la baja.', life: 4000 });
+    }
+}
+
+async function confirmarBaja() {
+    if (!seleccionado.value) return;
+    eliminando.value = true;
+    try {
+        const resp = await turnosService.eliminarGrupal(seleccionado.value.id);
+        const cantidad = resp.data?.cantidad_eliminada;
+        detalleVisible.value = false;
+        confirmacionBaja.value = null;
+        await cargarTurnos();
+        toast.add({
+            severity: 'success',
+            summary: 'Turnos eliminados',
+            detail: `Se eliminaron ${cantidad} turnos.`,
+            life: 3000
+        });
+    } catch (e) {
         toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo eliminar el turno.', life: 4000 });
     } finally {
         eliminando.value = false;
@@ -1355,7 +1402,7 @@ onMounted(async () => {
                 <div class="flex justify-between pt-4 border-t border-surface">
                     <div class="flex gap-2">
                         <Button v-if="seleccionado.editable" label="Editar" icon="pi pi-pencil" text severity="warning" class="!rounded-lg" @click="abrirEditar" />
-                        <Button v-if="seleccionado.editable" label="Eliminar" icon="pi pi-trash" text severity="danger" :loading="eliminando" class="!rounded-lg" @click="eliminarTurno" />
+                        <Button v-if="seleccionado.editable" label="Eliminar" icon="pi pi-trash" text severity="danger" :loading="eliminando" class="!rounded-lg" @click="pedirBaja" />
                     </div>
                     <Button label="Cerrar" text severity="secondary" class="!rounded-lg" @click="detalleVisible = false" />
                 </div>
@@ -1387,6 +1434,17 @@ onMounted(async () => {
             <template #footer>
                 <Button label="Cancelar" text severity="secondary" class="!rounded-lg" @click="modalEditarVisible = false" />
                 <Button label="Guardar" icon="pi pi-check" :loading="guardandoEdit" class="!rounded-lg !border-0 !text-primary-contrast" :style="{ backgroundColor: accentColor }" @click="guardarEdicion" />
+            </template>
+        </Dialog>
+
+        <Dialog v-model:visible="confirmacionBajaVisible" modal header="Eliminar turnos del grupo" :style="{ width: '420px' }">
+            <p data-testid="confirmacion-baja" class="text-sm text-color">
+                Se eliminan {{ confirmacionBaja?.cantidad }} turnos de {{ confirmacionBaja?.paciente }} en {{ confirmacionBaja?.grupo }}.
+                Entran este turno y los que empiezan a esa hora o después.
+            </p>
+            <template #footer>
+                <Button data-testid="btn-cancelar-baja" label="Cancelar" text severity="secondary" @click="confirmacionBaja = null" />
+                <Button data-testid="btn-confirmar-baja" label="Eliminar" icon="pi pi-trash" severity="danger" :loading="eliminando" @click="confirmarBaja" />
             </template>
         </Dialog>
     </div>
