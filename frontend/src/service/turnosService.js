@@ -28,5 +28,38 @@ export default {
     },
     llamarGrupal(turnoGrupalId) {
         return api.post(`/turnos/grupales/${turnoGrupalId}/llamar`, {}, { withCredentials: true });
+    },
+    listarGrupales(params = {}) {
+        return api.get('/turnos/grupales', { params, withCredentials: true });
+    },
+    crearGrupal(data) {
+        return api.post('/turnos/grupales', data, { withCredentials: true });
+    },
+    actualizarGrupal(id, data) {
+        return api.put(`/turnos/grupales/${id}`, data, { withCredentials: true });
+    },
+    eliminarGrupal(id) {
+        return api.delete(`/turnos/grupales/${id}`, { withCredentials: true });
+    },
+    consultarBajaGrupal(id) {
+        return api.get(`/turnos/grupales/${id}/baja`, { withCredentials: true });
+    },
+    actualizarAsistenciaGrupal(turnoGrupalId, estado_asistencia) {
+        return api.patch(`/turnos/grupales/${turnoGrupalId}/asistencia`, { estado_asistencia }, { withCredentials: true });
+    },
+    obtenerGrupoFkt() {
+        return api.get('/grupos/fkt', { withCredentials: true });
+    },
+    listarGrupos() {
+        return api.get('/grupos', { withCredentials: true });
+    },
+    obtenerUsuarioActual() {
+        return api.get('/usuarios/me', { withCredentials: true });
+    },
+    obtenerAusenciasPaciente(pacienteId) {
+        return api.get(`/pacientes/${pacienteId}/ausencias`, { withCredentials: true });
+    },
+    buscarPacientes(q) {
+        return api.get(`/pacientes/buscar?q=${encodeURIComponent(q)}`, { withCredentials: true });
     }
 };
