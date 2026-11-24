@@ -1144,4 +1144,44 @@ def test_generar_fechas_tanda_anual_rechaza_frecuencia_fuera_de_rango():
     assert "frecuencia" in err.lower()
 
 
+def test_intervalos_que_se_tocan_en_el_extremo_no_se_superponen():
+    from datetime import datetime
+    from app.routes.turnos_routes import _intervalos_se_superponen
+
+    inicio = datetime(2026, 11, 25, 9, 0)
+    medio = datetime(2026, 11, 25, 9, 45)
+    fin = datetime(2026, 11, 25, 10, 30)
+
+    assert _intervalos_se_superponen(inicio, medio, medio, fin) is False
+    assert _intervalos_se_superponen(inicio, fin, datetime(2026, 11, 25, 9, 30), datetime(2026, 11, 25, 10, 0)) is True
+
+
+def test_primera_superposicion_senala_la_linea_posterior_del_mismo_grupo():
+    from datetime import datetime
+    from app.routes.turnos_routes import _primera_superposicion
+
+    citas = [
+        {"linea": 1, "grupo_id": 3, "inicio": datetime(2026, 11, 25, 9, 0), "fin": datetime(2026, 11, 25, 9, 45)},
+        {"linea": 2, "grupo_id": 5, "inicio": datetime(2026, 11, 25, 9, 0), "fin": datetime(2026, 11, 25, 9, 30)},
+        {"linea": 2, "grupo_id": 3, "inicio": datetime(2026, 11, 25, 9, 30), "fin": datetime(2026, 11, 25, 10, 0)},
+    ]
+
+    hallazgo = _primera_superposicion(citas)
+
+    assert hallazgo["linea"] == 2
+    assert hallazgo["horario"] == datetime(2026, 11, 25, 9, 30)
+
+
+def test_primera_superposicion_ignora_grupos_distintos():
+    from datetime import datetime
+    from app.routes.turnos_routes import _primera_superposicion
+
+    citas = [
+        {"linea": 1, "grupo_id": 3, "inicio": datetime(2026, 11, 25, 9, 0), "fin": datetime(2026, 11, 25, 10, 0)},
+        {"linea": 2, "grupo_id": 5, "inicio": datetime(2026, 11, 25, 9, 15), "fin": datetime(2026, 11, 25, 9, 45)},
+    ]
+
+    assert _primera_superposicion(citas) is None
+
+
 

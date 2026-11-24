@@ -275,6 +275,22 @@ def _limite_anual(fecha):
         return fecha.replace(year=fecha.year + 1, day=28)
 
 
+def _intervalos_se_superponen(inicio_a, fin_a, inicio_b, fin_b):
+    return inicio_a < fin_b and inicio_b < fin_a
+
+
+def _primera_superposicion(citas):
+    por_grupo = {}
+    for cita in citas:
+        por_grupo.setdefault(cita["grupo_id"], []).append(cita)
+    for grupo_citas in por_grupo.values():
+        ordenadas = sorted(grupo_citas, key=lambda cita: (cita["inicio"], cita["linea"]))
+        for anterior, actual in zip(ordenadas, ordenadas[1:]):
+            if _intervalos_se_superponen(anterior["inicio"], anterior["fin"], actual["inicio"], actual["fin"]):
+                return {"linea": actual["linea"], "horario": actual["inicio"]}
+    return None
+
+
 def _generar_fechas_tanda_anual(fecha_inicio_raw, raw_weekdays, raw_hora, frecuencia_semanas=1):
     fecha_base = _normalize_datetime(_parse_iso_datetime(fecha_inicio_raw))
     if not fecha_base:
