@@ -1613,6 +1613,64 @@ def editar_turno_grupal(turno_grupal_id):
         conn.close()
 
 
+def _fila_para_baja(cursor, turno_grupal_id):
+    cursor.execute(
+        """
+        SELECT
+            tg.id,
+            tg.grupo_id,
+            tg.paciente_id,
+            tg.fecha_inicio,
+            gp.es_rehabilitacion,
+            gp.nombre AS grupo_nombre,
+            TRIM(CONCAT(COALESCE(p.apellido, ''), ' ', COALESCE(p.nombre, ''))) AS paciente_nombre
+        FROM turnos_grupales tg
+        JOIN grupos_profesionales gp ON gp.id = tg.grupo_id
+        JOIN pacientes p ON p.id = tg.paciente_id
+        WHERE tg.id = %s
+        """,
+        (turno_grupal_id,),
+    )
+    return cursor.fetchone()
+
+
+@bp_turnos.route("/api/turnos/grupales/<int:turno_grupal_id>/baja", methods=["GET"])
+@login_required
+@requiere_rol(*ROLES_TURNOS_GRUPALES)
+def previsualizar_baja_turno_grupal(turno_grupal_id):
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        fila = _fila_para_baja(cursor, turno_grupal_id)
+        if not fila:
+            return jsonify({"error": "Turno grupal no encontrado"}), 404
+        if fila["es_rehabilitacion"]:
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS cantidad
+                FROM turnos_grupales
+                WHERE paciente_id = %s AND grupo_id = %s AND fecha_inicio >= %s
+                """,
+                (fila["paciente_id"], fila["grupo_id"], _to_db_iso(fila["fecha_inicio"])),
+            )
+            cantidad = int(cursor.fetchone()["cantidad"])
+            alcance = "posteriores_del_grupo"
+        else:
+            cantidad = 1
+            alcance = "este_turno"
+        return jsonify({
+            "cantidad": cantidad,
+            "alcance": alcance,
+            "grupo_id": fila["grupo_id"],
+            "grupo_nombre": fila["grupo_nombre"],
+            "paciente_id": fila["paciente_id"],
+            "paciente_nombre": fila["paciente_nombre"],
+        })
+    finally:
+        cursor.close()
+        conn.close()
+
+
 @bp_turnos.route("/api/turnos/grupales/<int:turno_grupal_id>", methods=["DELETE"])
 @login_required
 @requiere_rol(*ROLES_TURNOS_GRUPALES)
@@ -1620,12 +1678,26 @@ def eliminar_turno_grupal(turno_grupal_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        cursor.execute("SELECT id FROM turnos_grupales WHERE id=%s", (turno_grupal_id,))
-        if not cursor.fetchone():
+        fila = _fila_para_baja(cursor, turno_grupal_id)
+        if not fila:
             return jsonify({"error": "Turno grupal no encontrado"}), 404
-        cursor.execute("DELETE FROM turnos_grupales WHERE id=%s", (turno_grupal_id,))
+        if fila["es_rehabilitacion"]:
+            cursor.execute(
+                """
+                DELETE FROM turnos_grupales
+                WHERE paciente_id = %s AND grupo_id = %s AND fecha_inicio >= %s
+                """,
+                (fila["paciente_id"], fila["grupo_id"], _to_db_iso(fila["fecha_inicio"])),
+            )
+            cantidad = cursor.rowcount
+        else:
+            cursor.execute("DELETE FROM turnos_grupales WHERE id=%s", (turno_grupal_id,))
+            cantidad = 1
         conn.commit()
-        return jsonify({"message": "Turno grupal eliminado"})
+        return jsonify({"message": "Turno grupal eliminado", "cantidad_eliminada": cantidad})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"error": str(e)}), 500
     finally:
         cursor.close()
         conn.close()

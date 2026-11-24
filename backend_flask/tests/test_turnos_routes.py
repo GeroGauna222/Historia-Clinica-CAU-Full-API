@@ -1381,4 +1381,122 @@ def test_crear_tanda_anual_informa_ajuste_de_grilla(client, monkeypatch):
     assert primer_insert[3] == "2026-11-25T10:15:00"
 
 
+def test_baja_de_rehabilitacion_cuenta_el_turno_y_los_posteriores(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+    fake_cursor = FakeCursor(
+        fetchone_results=[
+            {
+                "id": 10,
+                "grupo_id": 3,
+                "paciente_id": 9,
+                "fecha_inicio": datetime(2027, 3, 3, 9, 0),
+                "es_rehabilitacion": 1,
+                "grupo_nombre": "Kinesiología",
+                "paciente_nombre": "Pérez María",
+            },
+            {"cantidad": 87},
+        ]
+    )
+    fake_connection = FakeConnection(fake_cursor)
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: fake_connection)
+
+    response = client.get("/api/turnos/grupales/10/baja")
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "cantidad": 87,
+        "alcance": "posteriores_del_grupo",
+        "grupo_id": 3,
+        "grupo_nombre": "Kinesiología",
+        "paciente_id": 9,
+        "paciente_nombre": "Pérez María",
+    }
+    consulta = fake_cursor.executed[1][0]
+    assert "fecha_inicio >=" in consulta
+    assert "turnos_grupales" in consulta
+
+
+def test_baja_de_un_grupo_comun_cuenta_un_turno(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+    fake_cursor = FakeCursor(fetchone_results=[{
+        "id": 4,
+        "grupo_id": 7,
+        "paciente_id": 9,
+        "fecha_inicio": datetime(2026, 11, 24, 9, 0),
+        "es_rehabilitacion": 0,
+        "grupo_nombre": "FKT",
+        "paciente_nombre": "Pérez María",
+    }])
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+
+    response = client.get("/api/turnos/grupales/4/baja")
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["cantidad"] == 1
+    assert body["alcance"] == "este_turno"
+
+
+def test_delete_de_rehabilitacion_borra_posteriores_y_deja_el_resto(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+    fake_cursor = FakeCursor(
+        fetchone_results=[{
+            "id": 10,
+            "grupo_id": 3,
+            "paciente_id": 9,
+            "fecha_inicio": datetime(2027, 3, 3, 9, 0),
+            "es_rehabilitacion": 1,
+        }],
+        rowcount=4,
+    )
+    fake_connection = FakeConnection(fake_cursor)
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: fake_connection)
+
+    response = client.delete("/api/turnos/grupales/10")
+
+    assert response.status_code == 200
+    assert response.get_json()["cantidad_eliminada"] == 4
+    deletes = [(query, params) for query, params in fake_cursor.executed if query.strip().upper().startswith("DELETE")]
+    assert len(deletes) == 1
+    assert "turnos_grupales" in deletes[0][0]
+    assert "fecha_inicio >=" in deletes[0][0]
+    assert deletes[0][1][0] == 9
+    assert deletes[0][1][1] == 3
+    assert "2027-03-03T09:00:00" in deletes[0][1][2]
+    assert fake_connection.committed is True
+
+
+def test_delete_fuera_de_rehabilitacion_borra_solo_esa_fila(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+    fake_cursor = FakeCursor(fetchone_results=[{
+        "id": 4,
+        "grupo_id": 7,
+        "paciente_id": 9,
+        "fecha_inicio": datetime(2026, 11, 24, 9, 0),
+        "es_rehabilitacion": 0,
+    }])
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+
+    response = client.delete("/api/turnos/grupales/4")
+
+    assert response.status_code == 200
+    assert response.get_json()["cantidad_eliminada"] == 1
+    deletes = [query for query, _params in fake_cursor.executed if "DELETE" in query.upper()]
+    assert len(deletes) == 1
+    assert "fecha_inicio" not in deletes[0]
+
+
+def test_delete_de_un_turno_inexistente_no_borra_otros(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+    fake_cursor = FakeCursor(fetchone_results=[None])
+    fake_connection = FakeConnection(fake_cursor)
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: fake_connection)
+
+    response = client.delete("/api/turnos/grupales/99")
+
+    assert response.status_code == 404
+    assert not any("DELETE" in query.upper() for query, _params in fake_cursor.executed)
+    assert fake_connection.committed is False
+
+
 
