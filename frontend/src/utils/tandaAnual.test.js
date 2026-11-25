@@ -46,4 +46,19 @@ describe('previewTandaAnual', () => {
         expect(choque.error.linea).toBe(2);
         expect(choque.error.horario.startsWith('2026-11-25T09:30')).toBe(true);
     });
+
+    it('no cuenta el turno que la grilla empuja al aniversario', () => {
+        const preview = previewTandaAnual({
+            fechaInicio: '2026-11-24',
+            lineas: [{ grupo_id: 3, dias: [1], hora: '23:45', frecuencia: 1, duracion_minutos: 30 }]
+        });
+        const fechas = generarFechasTandaAnual({
+            fechaInicio: '2026-11-24',
+            dias: [1],
+            hora: '23:45',
+            frecuencia: 1
+        });
+        expect(fechas.some((fecha) => iso(fecha) === '2027-11-23')).toBe(true);
+        expect(preview.total).toBe(fechas.length - 1);
+    });
 });

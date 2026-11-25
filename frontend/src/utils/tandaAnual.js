@@ -58,12 +58,16 @@ export function previewTandaAnual({ fechaInicio, lineas }) {
             hora: linea.hora,
             frecuencia: Number(linea.frecuencia)
         });
+        const limite = limiteAnual(parseFecha(fechaInicio));
+        const visibles = [];
         fechas.forEach((fecha) => {
             const inicio = alinearInicio(fecha);
+            if (inicio >= limite) return;
             const fin = new Date(inicio.getTime() + Number(linea.duracion_minutos) * 60 * 1000);
             citas.push({ linea: indice + 1, grupo_id: Number(linea.grupo_id), inicio, fin });
+            visibles.push(inicio);
         });
-        return fechas.length;
+        return visibles.length;
     });
 
     const porGrupo = new Map();

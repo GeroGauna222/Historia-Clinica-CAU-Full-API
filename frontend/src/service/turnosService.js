@@ -38,8 +38,10 @@ export default {
     actualizarGrupal(id, data) {
         return api.put(`/turnos/grupales/${id}`, data, { withCredentials: true });
     },
-    eliminarGrupal(id) {
-        return api.delete(`/turnos/grupales/${id}`, { withCredentials: true });
+    eliminarGrupal(id, data) {
+        const config = { withCredentials: true };
+        if (data) config.data = data;
+        return api.delete(`/turnos/grupales/${id}`, config);
     },
     consultarBajaGrupal(id) {
         return api.get(`/turnos/grupales/${id}/baja`, { withCredentials: true });

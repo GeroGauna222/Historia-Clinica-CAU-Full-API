@@ -747,9 +747,13 @@ async function pedirBaja() {
         await eliminarTurno();
         return;
     }
+    const turnoId = seleccionado.value.id;
     try {
-        const res = await turnosService.consultarBajaGrupal(seleccionado.value.id);
+        const res = await turnosService.consultarBajaGrupal(turnoId);
+        if (!seleccionado.value || seleccionado.value.id !== turnoId) return;
         confirmacionBaja.value = {
+            turnoId,
+            ids: res.data.ids,
             cantidad: res.data.cantidad,
             paciente: res.data.paciente_nombre,
             grupo: res.data.grupo_nombre
@@ -760,10 +764,11 @@ async function pedirBaja() {
 }
 
 async function confirmarBaja() {
-    if (!seleccionado.value) return;
+    const baja = confirmacionBaja.value;
+    if (!baja) return;
     eliminando.value = true;
     try {
-        const resp = await turnosService.eliminarGrupal(seleccionado.value.id);
+        const resp = await turnosService.eliminarGrupal(baja.turnoId, { ids: baja.ids });
         const cantidad = resp.data?.cantidad_eliminada;
         detalleVisible.value = false;
         confirmacionBaja.value = null;

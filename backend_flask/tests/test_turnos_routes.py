@@ -1394,8 +1394,12 @@ def test_baja_de_rehabilitacion_cuenta_el_turno_y_los_posteriores(client, monkey
                 "grupo_nombre": "Kinesiología",
                 "paciente_nombre": "Pérez María",
             },
-            {"cantidad": 87},
-        ]
+        ],
+        fetchall_results=[[
+            {"id": 8, "fecha_inicio": datetime(2027, 3, 3, 8, 0)},
+            {"id": 10, "fecha_inicio": datetime(2027, 3, 3, 9, 0)},
+            {"id": 11, "fecha_inicio": datetime(2027, 3, 3, 10, 0)},
+        ]],
     )
     fake_connection = FakeConnection(fake_cursor)
     monkeypatch.setattr(turnos_routes, "get_connection", lambda: fake_connection)
@@ -1404,16 +1408,14 @@ def test_baja_de_rehabilitacion_cuenta_el_turno_y_los_posteriores(client, monkey
 
     assert response.status_code == 200
     assert response.get_json() == {
-        "cantidad": 87,
+        "cantidad": 2,
+        "ids": [10, 11],
         "alcance": "posteriores_del_grupo",
         "grupo_id": 3,
         "grupo_nombre": "Kinesiología",
         "paciente_id": 9,
         "paciente_nombre": "Pérez María",
     }
-    consulta = fake_cursor.executed[1][0]
-    assert "fecha_inicio >=" in consulta
-    assert "turnos_grupales" in consulta
 
 
 def test_baja_de_un_grupo_comun_cuenta_un_turno(client, monkeypatch):
@@ -1434,6 +1436,7 @@ def test_baja_de_un_grupo_comun_cuenta_un_turno(client, monkeypatch):
     assert response.status_code == 200
     body = response.get_json()
     assert body["cantidad"] == 1
+    assert body["ids"] == [4]
     assert body["alcance"] == "este_turno"
 
 
@@ -1447,22 +1450,24 @@ def test_delete_de_rehabilitacion_borra_posteriores_y_deja_el_resto(client, monk
             "fecha_inicio": datetime(2027, 3, 3, 9, 0),
             "es_rehabilitacion": 1,
         }],
-        rowcount=4,
+        fetchall_results=[[
+            {"id": 8, "fecha_inicio": datetime(2027, 3, 3, 8, 0)},
+            {"id": 10, "fecha_inicio": datetime(2027, 3, 3, 9, 0)},
+            {"id": 11, "fecha_inicio": datetime(2027, 3, 3, 10, 0)},
+            {"id": 12, "fecha_inicio": datetime(2027, 4, 1, 9, 0)},
+        ]],
     )
     fake_connection = FakeConnection(fake_cursor)
     monkeypatch.setattr(turnos_routes, "get_connection", lambda: fake_connection)
 
-    response = client.delete("/api/turnos/grupales/10")
+    response = client.delete("/api/turnos/grupales/10", json={"ids": [10, 11, 99]})
 
     assert response.status_code == 200
-    assert response.get_json()["cantidad_eliminada"] == 4
+    assert response.get_json()["cantidad_eliminada"] == 2
     deletes = [(query, params) for query, params in fake_cursor.executed if query.strip().upper().startswith("DELETE")]
     assert len(deletes) == 1
     assert "turnos_grupales" in deletes[0][0]
-    assert "fecha_inicio >=" in deletes[0][0]
-    assert deletes[0][1][0] == 9
-    assert deletes[0][1][1] == 3
-    assert "2027-03-03T09:00:00" in deletes[0][1][2]
+    assert deletes[0][1] == (10, 11)
     assert fake_connection.committed is True
 
 
@@ -1497,6 +1502,117 @@ def test_delete_de_un_turno_inexistente_no_borra_otros(client, monkeypatch):
     assert response.status_code == 404
     assert not any("DELETE" in query.upper() for query, _params in fake_cursor.executed)
     assert fake_connection.committed is False
+
+
+def test_tanda_anual_rechaza_hora_ausente_y_frecuencia_fraccionaria(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+
+    def _no_db():
+        raise AssertionError("No deberia abrir conexion")
+
+    monkeypatch.setattr(turnos_routes, "get_connection", _no_db)
+    sin_hora = client.post("/api/turnos/grupales", json={
+        "modo": "tanda_anual",
+        "paciente_id": 9,
+        "fecha_inicio": "2026-11-24",
+        "lineas": [{"grupo_id": 3, "dias_semana": [1], "frecuencia_semanas": 1, "duracion_minutos": 30}],
+    })
+    fraccion = client.post("/api/turnos/grupales", json={
+        "modo": "tanda_anual",
+        "paciente_id": 9,
+        "fecha_inicio": "2026-11-24",
+        "lineas": [{"grupo_id": 3, "dias_semana": [1], "hora": "09:00", "frecuencia_semanas": 1.9, "duracion_minutos": 30}],
+    })
+
+    assert sin_hora.status_code == 400
+    assert fraccion.status_code == 400
+    assert "hora" in sin_hora.get_json()["error"].lower()
+    assert "frecuencia" in fraccion.get_json()["error"].lower()
+
+
+def test_tanda_anual_no_crea_el_dia_del_aniversario_si_la_grilla_lo_empuja(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+    fake_cursor = _cursor_que_numera_inserts(
+        fetchone_results=[{"id": 9}, {"id": 3, "es_rehabilitacion": 1}],
+        fetchall_results=[[]],
+    )
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+
+    response = client.post("/api/turnos/grupales", json={
+        "modo": "tanda_anual",
+        "paciente_id": 9,
+        "fecha_inicio": "2026-11-24",
+        "lineas": [{
+            "grupo_id": 3,
+            "dias_semana": [1],
+            "hora": "23:45",
+            "frecuencia_semanas": 1,
+            "duracion_minutos": 30,
+        }],
+    })
+
+    assert response.status_code == 201
+    inicios = [params[2] for query, params in fake_cursor.executed if "INSERT INTO turnos_grupales" in query]
+    assert inicios
+    assert all(not inicio.startswith("2027-11-24") for inicio in inicios)
+    assert any(inicio.startswith("2026-11-25T00:00:00") for inicio in inicios)
+
+
+def test_tanda_anual_hace_rollback_si_falla_un_insert(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+
+    class FallaEnSegundoInsert(FakeCursor):
+        def __init__(self):
+            super().__init__(
+                fetchone_results=[{"id": 9}, {"id": 3, "es_rehabilitacion": 1}],
+                fetchall_results=[[]],
+            )
+            self._inserts = 0
+
+        def execute(self, query, params=None):
+            super().execute(query, params)
+            if "INSERT INTO turnos_grupales" in query:
+                self._inserts += 1
+                if self._inserts == 2:
+                    raise RuntimeError("fallo de escritura")
+
+    fake_connection = FakeConnection(FallaEnSegundoInsert())
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: fake_connection)
+
+    response = client.post("/api/turnos/grupales", json={
+        "modo": "tanda_anual",
+        "paciente_id": 9,
+        "fecha_inicio": "2026-11-24",
+        "lineas": [{
+            "grupo_id": 3,
+            "dias_semana": [2],
+            "hora": "09:00",
+            "frecuencia_semanas": 1,
+            "duracion_minutos": 30,
+        }],
+    })
+
+    assert response.status_code == 500
+    assert fake_connection.rolled_back is True
+    assert fake_connection.committed is False
+
+
+def test_alta_de_tanda_anual_bloquea_la_fila_del_paciente(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+    fake_cursor = _cursor_que_numera_inserts(
+        fetchone_results=[{"id": 9}, {"id": 3, "es_rehabilitacion": 1}],
+        fetchall_results=[[]],
+    )
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+    client.post("/api/turnos/grupales", json={
+        "modo": "tanda_anual",
+        "paciente_id": 9,
+        "fecha_inicio": "2026-11-24",
+        "lineas": [{"grupo_id": 3, "dias_semana": [2], "hora": "09:00", "frecuencia_semanas": 1, "duracion_minutos": 30}],
+    })
+    consultas = [query for query, _params in fake_cursor.executed if "FROM pacientes" in query]
+    assert consultas
+    assert "FOR UPDATE" in consultas[0]
 
 
 

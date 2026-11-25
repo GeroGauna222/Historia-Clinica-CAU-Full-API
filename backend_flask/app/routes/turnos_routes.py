@@ -291,17 +291,43 @@ def _primera_superposicion(citas):
     return None
 
 
+def _leer_frecuencia_anual(raw):
+    if isinstance(raw, bool):
+        return None, "frecuencia_semanas debe ser 1, 2, 3 o 4"
+    if isinstance(raw, float):
+        if not raw.is_integer():
+            return None, "frecuencia_semanas debe ser 1, 2, 3 o 4"
+        raw = int(raw)
+    elif isinstance(raw, str):
+        texto = raw.strip()
+        if not texto.isdigit():
+            return None, "frecuencia_semanas debe ser 1, 2, 3 o 4"
+        raw = int(texto)
+    else:
+        try:
+            raw = int(raw)
+        except (TypeError, ValueError):
+            return None, "frecuencia_semanas invalida"
+    if raw not in (1, 2, 3, 4):
+        return None, "frecuencia_semanas debe ser 1, 2, 3 o 4"
+    return raw, None
+
+
+def _ids_desde(filas, fecha_inicio):
+    momento = fecha_inicio if isinstance(fecha_inicio, datetime) else _parse_iso_datetime(fecha_inicio)
+    return [fila["id"] for fila in filas if fila["fecha_inicio"] >= momento]
+
+
 def _generar_fechas_tanda_anual(fecha_inicio_raw, raw_weekdays, raw_hora, frecuencia_semanas=1):
     fecha_base = _normalize_datetime(_parse_iso_datetime(fecha_inicio_raw))
     if not fecha_base:
         return None, None, "Formato de fecha invalido"
 
-    try:
-        frecuencia_semanas = int(frecuencia_semanas)
-    except (TypeError, ValueError):
-        return None, None, "frecuencia_semanas invalida"
-    if frecuencia_semanas not in (1, 2, 3, 4):
-        return None, None, "frecuencia_semanas debe ser 1, 2, 3 o 4"
+    if not isinstance(raw_hora, str) or not raw_hora.strip():
+        return None, None, "hora es obligatoria"
+    frecuencia_semanas, err_frecuencia = _leer_frecuencia_anual(frecuencia_semanas)
+    if err_frecuencia:
+        return None, None, err_frecuencia
 
     weekdays, err = _parse_weekdays(raw_weekdays)
     if err:
@@ -1327,6 +1353,7 @@ def _crear_tanda_anual(data):
             "grupo_id": grupo_id,
             "duracion": timedelta(minutes=duracion),
             "fechas": fechas,
+            "limite": _limite_anual(_base.date()),
             "motivo": linea.get("motivo") or "",
             "observaciones": linea.get("observaciones"),
         })
@@ -1334,7 +1361,10 @@ def _crear_tanda_anual(data):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        cursor.execute("SELECT id FROM pacientes WHERE id = %s", (paciente_id,))
+        iniciar = getattr(conn, "start_transaction", None)
+        if iniciar:
+            iniciar()
+        cursor.execute("SELECT id FROM pacientes WHERE id = %s FOR UPDATE", (paciente_id,))
         if not cursor.fetchone():
             return jsonify({"error": "Paciente no encontrado"}), 404
 
@@ -1355,6 +1385,8 @@ def _crear_tanda_anual(data):
                 if err:
                     conn.rollback()
                     return jsonify({"error": err, "linea": preparada["linea"]}), 400
+                if inicio.date() >= preparada["limite"]:
+                    continue
                 if ajuste:
                     ajustes.append(ajuste)
                 citas.append({
@@ -1365,6 +1397,9 @@ def _crear_tanda_anual(data):
                     "motivo": preparada["motivo"],
                     "observaciones": preparada["observaciones"],
                 })
+            if not any(cita["linea"] == preparada["linea"] for cita in citas):
+                conn.rollback()
+                return jsonify({"error": "No se pudieron generar fechas para la tanda anual", "linea": preparada["linea"]}), 400
 
         hallazgo = _primera_superposicion(citas)
         if hallazgo:
@@ -1647,19 +1682,23 @@ def previsualizar_baja_turno_grupal(turno_grupal_id):
         if fila["es_rehabilitacion"]:
             cursor.execute(
                 """
-                SELECT COUNT(*) AS cantidad
+                SELECT id, fecha_inicio
                 FROM turnos_grupales
-                WHERE paciente_id = %s AND grupo_id = %s AND fecha_inicio >= %s
+                WHERE paciente_id = %s AND grupo_id = %s
+                ORDER BY fecha_inicio, id
                 """,
-                (fila["paciente_id"], fila["grupo_id"], _to_db_iso(fila["fecha_inicio"])),
+                (fila["paciente_id"], fila["grupo_id"]),
             )
-            cantidad = int(cursor.fetchone()["cantidad"])
+            ids = _ids_desde(cursor.fetchall(), fila["fecha_inicio"])
+            cantidad = len(ids)
             alcance = "posteriores_del_grupo"
         else:
+            ids = [fila["id"]]
             cantidad = 1
             alcance = "este_turno"
         return jsonify({
             "cantidad": cantidad,
+            "ids": ids,
             "alcance": alcance,
             "grupo_id": fila["grupo_id"],
             "grupo_nombre": fila["grupo_nombre"],
@@ -1684,12 +1723,31 @@ def eliminar_turno_grupal(turno_grupal_id):
         if fila["es_rehabilitacion"]:
             cursor.execute(
                 """
-                DELETE FROM turnos_grupales
-                WHERE paciente_id = %s AND grupo_id = %s AND fecha_inicio >= %s
+                SELECT id, fecha_inicio
+                FROM turnos_grupales
+                WHERE paciente_id = %s AND grupo_id = %s
+                ORDER BY fecha_inicio, id
                 """,
-                (fila["paciente_id"], fila["grupo_id"], _to_db_iso(fila["fecha_inicio"])),
+                (fila["paciente_id"], fila["grupo_id"]),
             )
-            cantidad = cursor.rowcount
+            posteriores = _ids_desde(cursor.fetchall(), fila["fecha_inicio"])
+            cuerpo = request.get_json(silent=True) or {}
+            ids_confirmados = cuerpo.get("ids")
+            if ids_confirmados is not None:
+                try:
+                    pedidos = {int(item) for item in ids_confirmados}
+                except (TypeError, ValueError):
+                    return jsonify({"error": "ids invalidos"}), 400
+                if turno_grupal_id not in pedidos:
+                    return jsonify({"error": "La confirmacion no incluye el turno elegido"}), 400
+                borrar = [item for item in posteriores if item in pedidos]
+            else:
+                borrar = posteriores
+            if turno_grupal_id not in borrar:
+                return jsonify({"error": "Turno grupal no encontrado"}), 404
+            marcas = ", ".join(["%s"] * len(borrar))
+            cursor.execute(f"DELETE FROM turnos_grupales WHERE id IN ({marcas})", tuple(borrar))
+            cantidad = len(borrar)
         else:
             cursor.execute("DELETE FROM turnos_grupales WHERE id=%s", (turno_grupal_id,))
             cantidad = 1

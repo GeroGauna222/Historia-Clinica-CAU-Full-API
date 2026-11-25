@@ -25,6 +25,7 @@ const turnoSeleccionado = ref(null);
 const mostrarModal = ref(false);
 const rolUsuario = ref('');
 
+const confirmacionBaja = ref(null);
 const ausenciasConteoNuevoTurno = ref(null);
 const ausenciasConteoDetalle = ref(null);
 const guardandoAusencia = ref(false);
@@ -444,16 +445,42 @@ async function guardarEdicionGrupal() {
     }
 }
 
-async function eliminarTurnoGrupal() {
-    if (!turnoSeleccionado.value) return;
+async function borrarTurnoGrupal(id, data) {
     eliminando.value = true;
     try {
-        await api.delete(`/turnos/grupales/${turnoSeleccionado.value.id}`, { withCredentials: true });
+        const config = { withCredentials: true };
+        if (data) config.data = data;
+        await api.delete(`/turnos/grupales/${id}`, config);
+        confirmacionBaja.value = null;
         mostrarModal.value = false;
         await cargarTurnosGrupo();
     } finally {
         eliminando.value = false;
     }
+}
+
+async function eliminarTurnoGrupal() {
+    if (!turnoSeleccionado.value) return;
+    if (!grupo.value?.es_rehabilitacion) {
+        await borrarTurnoGrupal(turnoSeleccionado.value.id);
+        return;
+    }
+    const turnoId = turnoSeleccionado.value.id;
+    const res = await api.get(`/turnos/grupales/${turnoId}/baja`, { withCredentials: true });
+    if (!turnoSeleccionado.value || turnoSeleccionado.value.id !== turnoId) return;
+    confirmacionBaja.value = {
+        turnoId,
+        ids: res.data.ids,
+        cantidad: res.data.cantidad,
+        paciente: res.data.paciente_nombre,
+        grupo: res.data.grupo_nombre
+    };
+}
+
+async function confirmarBajaCalendario() {
+    const baja = confirmacionBaja.value;
+    if (!baja) return;
+    await borrarTurnoGrupal(baja.turnoId, { ids: baja.ids });
 }
 
 onMounted(async () => {
@@ -713,6 +740,16 @@ onMounted(async () => {
                     <Button label="Cerrar" text severity="secondary" class="!rounded-lg" @click="mostrarModal = false" />
                 </div>
             </div>
+        </Dialog>
+
+        <Dialog :visible="confirmacionBaja !== null" modal header="Eliminar turnos del grupo" :style="{ width: '420px' }" @update:visible="(valor) => { if (!valor) confirmacionBaja = null; }">
+            <p class="text-sm text-slate-600">
+                Se eliminan {{ confirmacionBaja?.cantidad }} turnos de {{ confirmacionBaja?.paciente }} en {{ confirmacionBaja?.grupo }}.
+            </p>
+            <template #footer>
+                <Button label="Cancelar" text severity="secondary" @click="confirmacionBaja = null" />
+                <Button label="Eliminar" icon="pi pi-trash" severity="danger" :loading="eliminando" @click="confirmarBajaCalendario" />
+            </template>
         </Dialog>
 
         <!-- Modal: Editar turno grupal -->

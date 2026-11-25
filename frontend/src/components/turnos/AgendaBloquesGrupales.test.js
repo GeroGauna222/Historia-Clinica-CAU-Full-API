@@ -486,6 +486,7 @@ describe('AgendaBloquesGrupales', () => {
         vi.mocked(turnosService.consultarBajaGrupal).mockResolvedValue({
             data: {
                 cantidad: 10,
+                ids: [11, 20],
                 alcance: 'posteriores_del_grupo',
                 grupo_nombre: 'Módulo 3 · Comunicación (CAA)',
                 paciente_nombre: 'Ríos Benjamín'
@@ -515,7 +516,7 @@ describe('AgendaBloquesGrupales', () => {
         await flushPromises();
         await wrapper.find('[data-testid="btn-confirmar-baja"]').trigger('click');
         await flushPromises();
-        expect(turnosService.eliminarGrupal).toHaveBeenCalledWith(11);
+        expect(turnosService.eliminarGrupal).toHaveBeenCalledWith(11, { ids: [11, 20] });
     });
 
     it('en FKT eliminar saca solo el turno abierto', async () => {
@@ -554,9 +555,10 @@ describe('AgendaBloquesGrupales', () => {
         expect(wrapper.find('[data-testid="resumen-tanda-anual"]').text()).toContain('104');
 
         await wrapper.find('[data-testid="btn-sumar-linea"]').trigger('click');
-        expect(wrapper.find('[data-testid="linea-tanda-1"]').exists()).toBe(true);
-        await wrapper.find('[data-testid="btn-quitar-linea-1"]').trigger('click');
-        expect(wrapper.find('[data-testid="linea-tanda-1"]').exists()).toBe(false);
+        await wrapper.find('[data-testid="select-linea-grupo-1"]').setValue('3');
+        await wrapper.find('[data-testid="dia-linea-1-0"]').trigger('click');
+        await wrapper.find('[data-testid="input-linea-hora-1"]').setValue('11:00');
+        await wrapper.find('[data-testid="input-linea-motivo-1"]').setValue('Fono');
 
         await wrapper.find('[data-testid="input-buscar-paciente"]').setValue('Gómez');
         await wrapper.find('[data-testid="input-buscar-paciente"]').trigger('input');
@@ -579,6 +581,13 @@ describe('AgendaBloquesGrupales', () => {
                         hora: '09:00',
                         frecuencia_semanas: 1,
                         motivo: 'Kinesiología'
+                    }),
+                    expect.objectContaining({
+                        grupo_id: 3,
+                        dias_semana: [0],
+                        hora: '11:00',
+                        frecuencia_semanas: 1,
+                        motivo: 'Fono'
                     })
                 ]
             })
