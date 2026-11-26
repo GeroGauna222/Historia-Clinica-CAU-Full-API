@@ -17,7 +17,7 @@ const props = defineProps({
     modo: {
         type: String,
         default: 'rehab',
-        validator: (v) => ['rehab', 'fkt'].includes(v)
+        validator: (v) => ['rehab', 'fkt', 'rpg'].includes(v)
     }
 });
 
@@ -25,6 +25,24 @@ const toast = useToast();
 
 const REHAB_COLOR_DEFAULT = '#059669';
 const FKT_COLOR_DEFAULT = '#0891B2';
+const GRUPOS_DEDICADOS = {
+    fkt: {
+        titulo: 'Grupo FKT',
+        subtitulo: 'Fisio-Kinesioterapia · Turnos grupales por franja horaria',
+        color: '#0891B2',
+        icon: 'pi pi-bolt',
+        etiqueta: 'FKT',
+        headerNuevo: 'Nuevo turno de FKT'
+    },
+    rpg: {
+        titulo: 'Grupo RPG',
+        subtitulo: 'Reeducación postural global · Turnos grupales por franja horaria',
+        color: '#7C3AED',
+        icon: 'pi pi-expand',
+        etiqueta: 'RPG',
+        headerNuevo: 'Nuevo turno de RPG'
+    }
+};
 const DURACION_GRUPAL_DEFAULT = 30;
 
 const DIAS_TANDA = [
@@ -55,7 +73,7 @@ const NOMBRES_DIAS_HABILES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie'];
 
 const rolUsuario = ref('');
 const gruposRehab = ref([]);
-const grupoFkt = ref(null);
+const grupoDedicado = ref(null);
 const filtroGrupoId = ref('');
 const turnos = ref([]);
 const cargando = ref(false);
@@ -77,6 +95,7 @@ const guardandoAusencia = ref(false);
 const guardandoNuevo = ref(false);
 const guardandoEdit = ref(false);
 const eliminando = ref(false);
+const preparandoBaja = ref(false);
 const pacientes = ref([]);
 
 const nuevo = reactive({
@@ -210,15 +229,34 @@ function canEdit() {
     return ['director', 'administrativo', 'area'].includes((rolUsuario.value || '').toLowerCase().trim());
 }
 
-const esModoFkt = computed(() => props.modo === 'fkt');
+const configDedicado = computed(() => GRUPOS_DEDICADOS[props.modo] || null);
+const esModoDedicado = computed(() => Boolean(configDedicado.value));
 
-const defaultGroupColor = computed(() => (esModoFkt.value ? FKT_COLOR_DEFAULT : REHAB_COLOR_DEFAULT));
+const defaultGroupColor = computed(() => configDedicado.value?.color || REHAB_COLOR_DEFAULT);
 
-const accentColor = computed(() => (esModoFkt.value ? grupoFkt.value?.color || FKT_COLOR_DEFAULT : REHAB_COLOR_DEFAULT));
+const accentColor = computed(() => (esModoDedicado.value ? grupoDedicado.value?.color || configDedicado.value.color : REHAB_COLOR_DEFAULT));
 
-const tituloModulo = computed(() => (esModoFkt.value ? 'Grupo FKT' : 'Rehabilitación'));
+const tituloModulo = computed(() => configDedicado.value?.titulo || 'Rehabilitación');
 
-const subtituloModulo = computed(() => (esModoFkt.value ? 'Fisio-Kinesioterapia · Turnos grupales por franja horaria' : 'Turnos grupales de los equipos de rehabilitación'));
+const subtituloModulo = computed(() => configDedicado.value?.subtitulo || 'Turnos grupales de los equipos de rehabilitación');
+
+function serieDelPaciente(turno) {
+    return turnos.value
+        .filter((item) => item.paciente_id === turno.paciente_id)
+        .slice()
+        .sort((a, b) => String(a.start).localeCompare(String(b.start)) || Number(a.id) - Number(b.id));
+}
+
+function contadorSesiones(turno) {
+    const serie = serieDelPaciente(turno);
+    const posicion = serie.findIndex((item) => item.id === turno.id) + 1;
+    return { posicion: Math.max(posicion, 1), total: serie.length || 1 };
+}
+
+function faltasSinAvisoRecientes(turno) {
+    const ventana = serieDelPaciente(turno).slice(-10);
+    return ventana.filter((item) => item.estado_asistencia === 'sin_aviso').length;
+}
 
 function normalizarTurno(t) {
     const { fecha, hora } = extractFechaYHora(t.start);
@@ -292,7 +330,7 @@ const kpis = computed(() => {
 const turnosFiltrados = computed(() => {
     const q = (busqueda.value || '').toLowerCase().trim();
     return turnosDelDia.value.filter((t) => {
-        if (!esModoFkt.value && filtroGrupoId.value && Number(t.grupo_id) !== Number(filtroGrupoId.value)) {
+        if (!esModoDedicado.value && filtroGrupoId.value && Number(t.grupo_id) !== Number(filtroGrupoId.value)) {
             return false;
         }
         if (estadoFiltro.value === 'presente' && t.estado_asistencia !== 'presente') return false;
@@ -371,11 +409,12 @@ function seleccionarFiltroEstado(st) {
 }
 
 async function cargarContexto() {
-    if (esModoFkt.value) {
-        const [resMe, resFkt] = await Promise.all([turnosService.obtenerUsuarioActual(), turnosService.obtenerGrupoFkt()]);
+    if (esModoDedicado.value) {
+        const obtenerGrupo = props.modo === 'rpg' ? turnosService.obtenerGrupoRpg : turnosService.obtenerGrupoFkt;
+        const [resMe, resFkt] = await Promise.all([turnosService.obtenerUsuarioActual(), obtenerGrupo()]);
         rolUsuario.value = (resMe.data?.rol || '').toLowerCase().trim();
-        grupoFkt.value = resFkt.data || null;
-        nuevo.grupo_id = grupoFkt.value?.id || '';
+        grupoDedicado.value = resFkt.data || null;
+        nuevo.grupo_id = grupoDedicado.value?.id || '';
     } else {
         const [resMe, resGrupos] = await Promise.all([turnosService.obtenerUsuarioActual(), turnosService.listarGrupos()]);
         rolUsuario.value = (resMe.data?.rol || '').toLowerCase().trim();
@@ -386,12 +425,12 @@ async function cargarContexto() {
 async function cargarTurnos() {
     cargando.value = true;
     try {
-        if (esModoFkt.value) {
-            if (!grupoFkt.value?.id) {
+        if (esModoDedicado.value) {
+            if (!grupoDedicado.value?.id) {
                 turnos.value = [];
                 return;
             }
-            const resp = await turnosService.listarGrupales({ grupo_id: grupoFkt.value.id });
+            const resp = await turnosService.listarGrupales({ grupo_id: grupoDedicado.value.id });
             turnos.value = (resp.data || []).map(normalizarTurno);
             return;
         }
@@ -469,8 +508,8 @@ function abrirModalNuevo(horaPrefill = '08:30') {
     nuevo.duracion_minutos = DURACION_GRUPAL_DEFAULT;
     ausenciasConteoNuevoTurno.value = null;
     pacientes.value = [];
-    if (esModoFkt.value) {
-        nuevo.grupo_id = grupoFkt.value?.id || '';
+    if (esModoDedicado.value) {
+        nuevo.grupo_id = grupoDedicado.value?.id || '';
     } else if (filtroGrupoId.value) {
         nuevo.grupo_id = filtroGrupoId.value;
     } else if (gruposRehab.value.length === 1) {
@@ -552,7 +591,7 @@ function toggleDiaLinea(indice, day) {
 }
 
 const previewAnual = computed(() => {
-    if (esModoFkt.value || nuevo.modo_creacion !== 'tanda' || !nuevo.fecha_base) {
+    if (esModoDedicado.value || nuevo.modo_creacion !== 'tanda' || !nuevo.fecha_base) {
         return { total: 0, porLinea: [], error: null };
     }
     const completas = lineasTanda.value.filter((linea) => linea.grupo_id && linea.dias.length && linea.hora && Number(linea.duracion_minutos) >= 5);
@@ -623,13 +662,13 @@ async function crearTandaAnual() {
 }
 
 async function crearTurno() {
-    if (nuevo.modo_creacion === 'tanda' && !esModoFkt.value) {
+    if (nuevo.modo_creacion === 'tanda' && !esModoDedicado.value) {
         await crearTandaAnual();
         return;
     }
     const esTanda = nuevo.modo_creacion === 'tanda';
     const fechaInicioRef = esTanda ? `${nuevo.fecha_base}T${nuevo.hora_tanda}:00` : nuevo.fecha_inicio;
-    const grupoIdFinal = esModoFkt.value ? grupoFkt.value?.id : nuevo.grupo_id;
+    const grupoIdFinal = esModoDedicado.value ? grupoDedicado.value?.id : nuevo.grupo_id;
     if (!grupoIdFinal || !fechaInicioRef || !nuevo.paciente) return;
 
     const fechaFin = sumarMinutosISO(fechaInicioRef, nuevo.duracion_minutos);
@@ -742,12 +781,13 @@ async function eliminarTurno() {
 }
 
 async function pedirBaja() {
-    if (!seleccionado.value) return;
+    if (!seleccionado.value || preparandoBaja.value || eliminando.value) return;
     if (!seleccionado.value.es_rehabilitacion) {
         await eliminarTurno();
         return;
     }
     const turnoId = seleccionado.value.id;
+    preparandoBaja.value = true;
     try {
         const res = await turnosService.consultarBajaGrupal(turnoId);
         if (!seleccionado.value || seleccionado.value.id !== turnoId) return;
@@ -760,6 +800,8 @@ async function pedirBaja() {
         };
     } catch (e) {
         toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo preparar la baja.', life: 4000 });
+    } finally {
+        preparandoBaja.value = false;
     }
 }
 
@@ -811,7 +853,7 @@ onMounted(async () => {
         <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-card border border-surface rounded-2xl p-4 shadow-sm">
             <div class="flex items-center gap-3">
                 <div class="w-10 h-10 rounded-xl flex items-center justify-center shadow-sm text-primary-contrast shrink-0" :style="{ backgroundColor: accentColor }">
-                    <i :class="esModoFkt ? 'pi pi-bolt' : 'pi pi-heart'" class="text-lg" aria-hidden="true"></i>
+                    <i :class="configDedicado?.icon || 'pi pi-heart'" class="text-lg" aria-hidden="true"></i>
                 </div>
                 <div>
                     <h1 class="m-0 text-2xl font-heading font-bold text-color tracking-tight">{{ tituloModulo }}</h1>
@@ -820,7 +862,7 @@ onMounted(async () => {
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
-                <div v-if="!esModoFkt" class="inline-flex items-center gap-1 bg-subtle p-1 rounded-lg border border-surface">
+                <div v-if="!esModoDedicado" class="inline-flex items-center gap-1 bg-subtle p-1 rounded-lg border border-surface">
                     <button
                         type="button"
                         data-testid="btn-vista-horario"
@@ -907,7 +949,7 @@ onMounted(async () => {
             <!-- Filtros por equipo y texto -->
             <div class="flex flex-wrap items-center gap-3">
                 <select
-                    v-if="!esModoFkt"
+                    v-if="!esModoDedicado"
                     v-model="filtroGrupoId"
                     data-testid="select-filtro-grupo"
                     aria-label="Filtrar por equipo"
@@ -979,7 +1021,7 @@ onMounted(async () => {
         </div>
 
         <!-- Vista Por Franja Horaria -->
-        <div v-if="agrupamiento === 'horario' || esModoFkt" class="flex flex-col gap-3">
+        <div v-if="agrupamiento === 'horario' || esModoDedicado" class="flex flex-col gap-3">
             <div v-if="!franjasHorarias.length" class="bg-card border border-surface rounded-2xl p-6 shadow-sm">
                 <EmptyState icon="pi pi-calendar" title="Sin turnos para este día" message="No hay turnos grupales que coincidan con los filtros seleccionados.">
                     <template v-if="canEdit()" #action>
@@ -1027,6 +1069,21 @@ onMounted(async () => {
                                     </span>
                                     <span class="text-[11px] font-bold px-2 py-0.5 rounded-full text-primary-contrast" :style="{ backgroundColor: turno.color }">
                                         {{ turno.grupo_nombre }}
+                                    </span>
+                                    <span
+                                        v-if="esModoDedicado"
+                                        class="text-[11px] font-semibold px-2 py-0.5 rounded-full border border-surface bg-card text-color"
+                                        :data-testid="`sesiones-${turno.id}`"
+                                    >
+                                        {{ contadorSesiones(turno).posicion }}/{{ contadorSesiones(turno).total }} sesiones de {{ configDedicado.etiqueta }}
+                                    </span>
+                                    <span
+                                        v-if="esModoDedicado && faltasSinAvisoRecientes(turno) >= 2"
+                                        class="text-[11px] font-semibold px-2 py-0.5 rounded-full border bg-status-sin-aviso-bg text-status-sin-aviso-fg border-status-sin-aviso-border"
+                                        :data-testid="`falta-seguido-${turno.id}`"
+                                        :title="`${faltasSinAvisoRecientes(turno)} faltas sin aviso en las últimas 10 sesiones`"
+                                    >
+                                        Falta seguido
                                     </span>
                                 </div>
                                 <div class="text-xs text-muted-color flex flex-wrap items-center gap-x-1.5">
@@ -1122,7 +1179,7 @@ onMounted(async () => {
         </div>
 
         <!-- Modal: Nuevo turno grupal -->
-        <Dialog v-model:visible="modalNuevoVisible" modal :header="esModoFkt ? 'Nuevo turno de FKT' : 'Nuevo turno de rehabilitación'" :style="{ width: '540px' }" :pt="{ header: { class: 'font-heading' } }">
+        <Dialog v-model:visible="modalNuevoVisible" modal :header="configDedicado?.headerNuevo || 'Nuevo turno de rehabilitación'" :style="{ width: '540px' }" :pt="{ header: { class: 'font-heading' } }">
             <div class="space-y-4">
                 <!-- Modo selector -->
                 <div>
@@ -1150,7 +1207,7 @@ onMounted(async () => {
                 </div>
 
                 <!-- Grupo selector -->
-                <div v-if="!esModoFkt && nuevo.modo_creacion === 'simple'">
+                <div v-if="!esModoDedicado && nuevo.modo_creacion === 'simple'">
                     <label class="font-heading font-semibold text-sm block mb-1.5 text-color"><i class="pi pi-users mr-1.5 text-primary"></i>Grupo</label>
                     <select
                         v-model="nuevo.grupo_id"
@@ -1161,10 +1218,10 @@ onMounted(async () => {
                         <option v-for="g in gruposRehab" :key="g.id" :value="g.id">{{ g.nombre }}</option>
                     </select>
                 </div>
-                <div v-else class="flex items-center justify-between px-3 py-2 rounded-lg bg-subtle border border-surface text-sm">
+                <div v-else-if="esModoDedicado" class="flex items-center justify-between px-3 py-2 rounded-lg bg-subtle border border-surface text-sm">
                     <span class="font-semibold text-color"><i class="pi pi-bolt mr-1.5 text-primary"></i>Grupo asignado</span>
                     <span class="px-2.5 py-0.5 rounded-full text-xs font-bold text-primary-contrast" :style="{ backgroundColor: accentColor }">
-                        {{ grupoFkt?.nombre || 'FKT' }}
+                        {{ grupoDedicado?.nombre || configDedicado?.etiqueta }}
                     </span>
                 </div>
 
@@ -1175,7 +1232,7 @@ onMounted(async () => {
                 </div>
 
                 <!-- Tanda mode FKT -->
-                <div v-else-if="esModoFkt" class="space-y-3 p-3 rounded-xl bg-subtle border border-surface">
+                <div v-else-if="esModoDedicado" class="space-y-3 p-3 rounded-xl bg-subtle border border-surface">
                     <div class="grid grid-cols-2 gap-3">
                         <div>
                             <label class="font-heading font-semibold text-sm block mb-1.5 text-color">Fecha base</label>
@@ -1407,7 +1464,7 @@ onMounted(async () => {
                 <div class="flex justify-between pt-4 border-t border-surface">
                     <div class="flex gap-2">
                         <Button v-if="seleccionado.editable" label="Editar" icon="pi pi-pencil" text severity="warning" class="!rounded-lg" @click="abrirEditar" />
-                        <Button v-if="seleccionado.editable" label="Eliminar" icon="pi pi-trash" text severity="danger" :loading="eliminando" class="!rounded-lg" @click="pedirBaja" />
+                        <Button v-if="seleccionado.editable" label="Eliminar" icon="pi pi-trash" text severity="danger" :loading="preparandoBaja || eliminando" :disabled="preparandoBaja || eliminando" class="!rounded-lg" @click="pedirBaja" />
                     </div>
                     <Button label="Cerrar" text severity="secondary" class="!rounded-lg" @click="detalleVisible = false" />
                 </div>

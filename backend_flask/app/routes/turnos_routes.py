@@ -1747,7 +1747,7 @@ def eliminar_turno_grupal(turno_grupal_id):
                 return jsonify({"error": "Turno grupal no encontrado"}), 404
             marcas = ", ".join(["%s"] * len(borrar))
             cursor.execute(f"DELETE FROM turnos_grupales WHERE id IN ({marcas})", tuple(borrar))
-            cantidad = len(borrar)
+            cantidad = cursor.rowcount if cursor.rowcount is not None and cursor.rowcount >= 0 else 0
         else:
             cursor.execute("DELETE FROM turnos_grupales WHERE id=%s", (turno_grupal_id,))
             cantidad = 1

@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import Avatar from 'primevue/avatar';
 import Tag from 'primevue/tag';
 import Button from 'primevue/button';
-import { fechaRangoBonito } from '@/utils/formatDate';
+import { fechaRangoBonito, parseFechaLocal } from '@/utils/formatDate';
 
 const props = defineProps({
     turnoEnCurso: {
@@ -66,9 +66,8 @@ const inicialEvento = (evento) => {
 };
 
 const calcularEdad = (fechaNacimiento) => {
-    if (!fechaNacimiento) return null;
-    const nac = new Date(fechaNacimiento);
-    if (Number.isNaN(nac.getTime())) return null;
+    const nac = parseFechaLocal(fechaNacimiento);
+    if (!nac) return null;
     const hoy = new Date();
     let edad = hoy.getFullYear() - nac.getFullYear();
     const m = hoy.getMonth() - nac.getMonth();

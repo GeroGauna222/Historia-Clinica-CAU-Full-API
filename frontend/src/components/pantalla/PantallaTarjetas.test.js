@@ -54,6 +54,29 @@ describe('PantallaTarjetas', () => {
         expect(w.findAll('.en-atencion')).toHaveLength(2);
     });
 
+    it('marca la fila de un grupo con su color y no la de un profesional', () => {
+        const w = mount(PantallaTarjetas, {
+            props: {
+                tarjetas: [
+                    tarjeta(1, { tipo: 'usuario', nombre: 'Dra. Pérez' }),
+                    tarjeta(2, { tipo: 'grupo', nombre: 'Rehabilitación', color: '#059669', consultorio: 'Gimnasio' })
+                ]
+            }
+        });
+        const filas = w.findAll('.fila');
+        expect(filas[0].classes()).not.toContain('grupo');
+        expect(filas[0].text()).not.toContain('Grupo');
+        expect(filas[1].classes()).toContain('grupo');
+        expect(filas[1].text()).toContain('Grupo');
+        expect(filas[1].text()).toContain('Rehabilitación');
+        expect(filas[1].attributes('style')).toContain('#059669');
+    });
+
+    it('un grupo sin color válido usa el verde del centro', () => {
+        const w = mount(PantallaTarjetas, { props: { tarjetas: [tarjeta(1, { tipo: 'grupo', color: 'rojo' })] } });
+        expect(w.find('.fila.grupo').attributes('style')).toContain('#0f766e');
+    });
+
     it('tolera una tarjeta sin en_atencion ni siguientes', () => {
         const w = mount(PantallaTarjetas, { props: { tarjetas: [{ tipo: 'area', id: 1, nombre: 'Área X' }] } });
         expect(w.text()).toContain('Área X');
@@ -63,7 +86,7 @@ describe('PantallaTarjetas', () => {
     it('con 13 tarjetas pagina en dos páginas', () => {
         const w = mount(PantallaTarjetas, { props: { tarjetas: lista(13) } });
         expect(w.text()).toContain('Página 1 de 2');
-        expect(w.findAll('.tarjeta')).toHaveLength(12);
+        expect(w.findAll('.fila')).toHaveLength(12);
     });
 
     it('rota de página, vuelve a la primera y no salta al llegar un arreglo nuevo', async () => {
@@ -85,20 +108,18 @@ describe('PantallaTarjetas', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it.each([
-        [1, 'repeat(1,'],
-        [4, 'repeat(2,'],
-        [9, 'repeat(3,'],
-        [12, 'repeat(4,']
-    ])('con %i tarjetas arma la grilla con %s', (n, esperado) => {
-        const w = mount(PantallaTarjetas, { props: { tarjetas: lista(n) } });
-        expect(w.find('.grilla').attributes('style')).toContain(esperado);
+    it('cada fila usa las mismas cuatro columnas que el encabezado', () => {
+        const w = mount(PantallaTarjetas, { props: { tarjetas: lista(2) } });
+        expect(w.find('.encabezado').exists()).toBe(true);
+        expect(w.findAll('.fila')).toHaveLength(2);
+        expect(w.text()).toContain('Consultorio');
+        expect(w.text()).toContain('Profesional');
     });
 
-    it('ajusta la escala según la cantidad de tarjetas visibles', () => {
+    it('ajusta la escala según la cantidad de filas visibles', () => {
         const clases = (n) =>
             mount(PantallaTarjetas, { props: { tarjetas: lista(n) } })
-                .find('.tarjetas')
+                .find('.tablero')
                 .classes();
         expect(clases(3)).toContain('grande');
         expect(clases(7)).not.toContain('grande');

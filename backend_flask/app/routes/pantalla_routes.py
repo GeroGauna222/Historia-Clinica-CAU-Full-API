@@ -1,3 +1,5 @@
+import re
+
 from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
 from mysql.connector import IntegrityError
@@ -30,13 +32,15 @@ CABECERA_CLAVE = "X-Pantalla-Clave"
 MAX_INTENTOS_CODIGO = 5
 MAX_LARGO_NOMBRE_TELEVISOR = 100
 TABLAS_VISIBLES = {"usuario": "usuarios", "grupo": "grupos_profesionales"}
+COLOR_GRUPO = re.compile(r"^#[0-9A-Fa-f]{6}$")
+COLOR_CENTRO = "#0f766e"
 
 SQL_ENTIDADES_VISIBLES = """
-    SELECT 'usuario' AS tipo, u.id, u.nombre, u.consultorio
+    SELECT 'usuario' AS tipo, u.id, u.nombre, u.consultorio, NULL AS color
     FROM usuarios u
     WHERE u.mostrar_en_pantalla = 1 AND u.activo = 1 AND u.rol IN ('profesional', 'area')
     UNION ALL
-    SELECT 'grupo' AS tipo, g.id, g.nombre, g.consultorio
+    SELECT 'grupo' AS tipo, g.id, g.nombre, g.consultorio, g.color
     FROM grupos_profesionales g
     WHERE g.mostrar_en_pantalla = 1 AND g.consultorio IS NOT NULL AND g.consultorio <> ''
 """
@@ -112,8 +116,9 @@ def construir_tarjetas(cursor):
     nombres = abreviar_pacientes(
         [{"id": t["paciente_id"], "nombre": t["paciente_nombre"], "apellido": t["paciente_apellido"]} for t in mostrados]
     )
-    return [
-        {
+    tarjetas = []
+    for e, en_atencion, siguientes in crudas:
+        tarjeta = {
             "tipo": e["tipo"],
             "id": e["id"],
             "consultorio": e["consultorio"] or None,
@@ -123,8 +128,12 @@ def construir_tarjetas(cursor):
             ],
             "siguientes": [{"nombre": nombres[t["paciente_id"]]} for t in siguientes],
         }
-        for e, en_atencion, siguientes in crudas
-    ]
+        # El color es el de la agenda del grupo. Un profesional no tiene uno.
+        if e["tipo"] == "grupo":
+            color = e.get("color")
+            tarjeta["color"] = color if isinstance(color, str) and COLOR_GRUPO.match(color) else COLOR_CENTRO
+        tarjetas.append(tarjeta)
+    return tarjetas
 
 
 @bp_pantalla.route("/api/pantalla/vista-previa", methods=["GET"])

@@ -1,14 +1,12 @@
 /*
- * Paleta de la Pantalla de llamados: siempre oscura e independiente del tema de la app (el televisor no cambia con
- * el modo claro/oscuro). Se aplica con la clase .pantalla-paleta en la raíz del televisor y en el contenedor de la
- * vista previa de administración; PantallaTarjetas usa estas variables sin valores de respaldo.
+ * Paleta de la pantalla de llamados. Fondo blanco, con el verde del centro (el primary de la app, cau.700).
+ * No sigue el modo claro/oscuro: el televisor es siempre esta paleta. Se aplica con .pantalla-paleta.
  */
 .pantalla-paleta {
-    --pantalla-fondo: #0b1220;
-    --pantalla-tarjeta: #111c33;
-    --pantalla-borde: #24365e;
-    --pantalla-acento: #fbbf24;
-    --pantalla-ok: #4ade80;
-    --pantalla-texto: #e5e7eb;
-    --pantalla-texto-suave: #9fb0d0;
+    --pantalla-fondo: #ffffff;
+    --pantalla-borde: #d7e3e1;
+    --pantalla-texto: #0f172a;
+    --pantalla-texto-suave: #64748b;
+    --pantalla-marca: #0f766e;
+    --pantalla-marca-suave: #f0fdfa;
 }

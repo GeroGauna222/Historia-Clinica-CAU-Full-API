@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue';
 import turnosService from '@/service/turnosService';
 import ausenciasService from '@/service/ausenciasService';
+import { aFechaISOLocal, parseFechaLocal } from '@/utils/formatDate';
 import { useToast } from 'primevue/usetoast';
 
 // Imports PrimeVue
@@ -41,8 +42,8 @@ const agregarAusencia = async () => {
     if (!fechaAusencia.value) return;
 
     try {
-        // Ajuste de fecha para enviar string (YYYY-MM-DD)
-        const fechaStr = fechaAusencia.value.toISOString().split('T')[0];
+        // Ajuste de fecha local para enviar string (YYYY-MM-DD)
+        const fechaStr = aFechaISOLocal(fechaAusencia.value);
 
         await ausenciasService.crear({ fecha: fechaStr });
         toast.add({ severity: 'success', summary: 'Bloqueado', detail: 'Día bloqueado correctamente ✅', life: 3000 });
@@ -68,13 +69,15 @@ const eliminarAusencia = async (id) => {
 
 // Formateadores
 const formatDate = (dateString) => {
-    if (!dateString) return '-';
-    return new Date(dateString).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const d = parseFechaLocal(dateString);
+    if (!d) return '-';
+    return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
 
 const formatDateTime = (dateString) => {
-    if (!dateString) return '-';
-    return new Date(dateString).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const d = parseFechaLocal(dateString);
+    if (!d) return '-';
+    return d.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 };
 
 onMounted(() => {

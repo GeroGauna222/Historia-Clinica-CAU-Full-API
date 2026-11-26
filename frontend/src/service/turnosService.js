@@ -52,6 +52,9 @@ export default {
     obtenerGrupoFkt() {
         return api.get('/grupos/fkt', { withCredentials: true });
     },
+    obtenerGrupoRpg() {
+        return api.get('/grupos/rpg', { withCredentials: true });
+    },
     listarGrupos() {
         return api.get('/grupos', { withCredentials: true });
     },

@@ -282,7 +282,7 @@ onBeforeUnmount(() => clearInterval(timerPrevia));
     box-sizing: border-box;
     padding: 2cqw;
     overflow: hidden;
-    border-radius: 0.75rem;
+    border: 1px solid var(--pantalla-borde);
     background: var(--pantalla-fondo);
     color: var(--pantalla-texto);
     font-family: system-ui, sans-serif;

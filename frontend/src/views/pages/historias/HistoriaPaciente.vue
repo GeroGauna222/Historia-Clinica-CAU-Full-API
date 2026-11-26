@@ -8,7 +8,7 @@ import historiaService from '@/service/historiaService';
 import api from '@/api/axios';
 import { useRouter } from 'vue-router';
 import DatePicker from 'primevue/datepicker';
-import { fechaBonitaClinica, fechaBonitaDashboard } from '@/utils/formatDate.js';
+import { aFechaISOLocal, fechaBonitaClinica, fechaBonitaDashboard, parseFechaLocal } from '@/utils/formatDate.js';
 import { nextTick } from 'vue';
 import { computed } from 'vue';
 import Tag from 'primevue/tag';
@@ -33,7 +33,7 @@ const loading = ref(true);
 const error = ref(null);
 
 const showForm = ref(false);
-const fecha = ref(new Date().toISOString().split('T')[0]);
+const fecha = ref(aFechaISOLocal());
 const contenido = ref('');
 const indicaciones = ref('');
 const motivoRectificacion = ref('');
@@ -65,8 +65,8 @@ const evolucionesPorAño = computed(() => {
     const grupos = {};
 
     evoluciones.value.forEach((e) => {
-        const fecha = new Date(e.fecha);
-        const año = fecha.getFullYear();
+        const fechaParsed = parseFechaLocal(e.fecha);
+        const año = fechaParsed ? fechaParsed.getFullYear() : new Date().getFullYear();
 
         if (!grupos[año]) grupos[año] = [];
         grupos[año].push(e);
@@ -274,7 +274,7 @@ const enviarEvolucion = async () => {
 const iniciarEdicion = async (evo) => {
     isEditing.value = true;
     editingEvoId.value = evo.id;
-    fecha.value = new Date(evo.fecha);
+    fecha.value = parseFechaLocal(evo.fecha) || aFechaISOLocal();
     contenido.value = evo.contenido;
     indicaciones.value = evo.indicaciones || '';
     motivoRectificacion.value = '';

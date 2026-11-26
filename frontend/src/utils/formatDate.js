@@ -3,26 +3,59 @@ function esFechaSimple(f) {
     return /^\d{4}-\d{2}-\d{2}$/.test(f);
 }
 
-// Detecta formato MySQL DATETIME
+// Detecta formato MySQL DATETIME (YYYY-MM-DD HH:MM:SS)
 function esFechaDateTime(f) {
-    return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(f);
+    return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(f);
 }
-// ✔ Función para fechas CLÍNICAS (sin timezone)
+
+/**
+ * Parsea una fecha o fecha/hora sin correr un día hacia atrás cuando viene como YYYY-MM-DD.
+ * En JS, `new Date("YYYY-MM-DD")` interpreta medianoche UTC (que en Argentina UTC-3 cae a las 21:00 del día anterior).
+ */
+export function parseFechaLocal(fecha) {
+    if (!fecha) return null;
+    if (fecha instanceof Date) {
+        return Number.isNaN(fecha.getTime()) ? null : new Date(fecha.getTime());
+    }
+
+    const f = String(fecha).trim();
+    if (!f) return null;
+
+    if (esFechaSimple(f)) {
+        const [y, m, d] = f.split('-').map(Number);
+        return new Date(y, m - 1, d);
+    }
+
+    if (esFechaDateTime(f)) {
+        const d = new Date(f.replace(' ', 'T'));
+        return Number.isNaN(d.getTime()) ? null : d;
+    }
+
+    const d = new Date(f);
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Devuelve YYYY-MM-DD en la zona horaria local (evitando el desfase UTC de toISOString() después de las 21:00 hs).
+ */
+export function aFechaISOLocal(fecha = new Date()) {
+    const d = parseFechaLocal(fecha);
+    if (!d) return '';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+// ✔ Función para fechas CLÍNICAS (sin desfase de timezone)
 export function fechaBonitaClinica(fecha) {
     if (!fecha) return '-';
 
     const f = String(fecha).trim();
 
-    // YYYY-MM-DD
-    if (esFechaSimple(f)) {
-        const [y, m, d] = f.split('-');
-        return `${d}/${m}/${y}`;
-    }
-
-    // YYYY-MM-DD HH:MM:SS
-    if (esFechaDateTime(f)) {
-        const [ymd] = f.split(' ');
-        const [y, m, d] = ymd.split('-');
+    // YYYY-MM-DD o ISO YYYY-MM-DDTHH:MM... o YYYY-MM-DD HH:MM:SS
+    if (/^\d{4}-\d{2}-\d{2}/.test(f)) {
+        const [y, m, d] = f.slice(0, 10).split('-');
         return `${d}/${m}/${y}`;
     }
 
@@ -48,19 +81,26 @@ export function fechaBonitaClinica(fecha) {
             Dec: '12'
         };
 
-        return `${d}/${meses[mesStr]}/${y}`;
+        if (meses[mesStr]) {
+            return `${d}/${meses[mesStr]}/${y}`;
+        }
+    }
+
+    const parsed = parseFechaLocal(f);
+    if (parsed) {
+        const d = String(parsed.getDate()).padStart(2, '0');
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        const y = parsed.getFullYear();
+        return `${d}/${m}/${y}`;
     }
 
     return '-';
 }
 
-// ✔ Función para el DASHBOARD (puede usar new Date sin riesgo)
+// ✔ Función para el DASHBOARD (DD/MM/AAAA local)
 export function fechaBonitaDashboard(fecha) {
-    if (!fecha) return '-';
-
-    const date = new Date(fecha);
-
-    if (isNaN(date.getTime())) return '-';
+    const date = parseFechaLocal(fecha);
+    if (!date) return '-';
 
     return date.toLocaleDateString('es-AR', {
         day: '2-digit',
@@ -68,14 +108,11 @@ export function fechaBonitaDashboard(fecha) {
         year: 'numeric'
     });
 }
+
 // ✔ Función para fechas COMPLETAS (DD/MM/AAAA HH:MM)
 export function fechaBonitaCompleta(fecha) {
-    if (!fecha) return '-';
-
-    // Convertimos la fecha a objeto Date
-    const date = new Date(fecha);
-
-    if (isNaN(date.getTime())) return '-';
+    const date = parseFechaLocal(fecha);
+    if (!date) return '-';
 
     const dia = String(date.getDate()).padStart(2, '0');
     const mes = String(date.getMonth() + 1).padStart(2, '0');
@@ -91,10 +128,10 @@ export function fechaBonitaCompleta(fecha) {
 export function fechaRangoBonito(inicio, fin) {
     if (!inicio || !fin) return '-';
 
-    const d1 = new Date(inicio);
-    const d2 = new Date(fin);
+    const d1 = parseFechaLocal(inicio);
+    const d2 = parseFechaLocal(fin);
 
-    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return '-';
+    if (!d1 || !d2) return '-';
 
     // Extraer partes del inicio
     const dia = String(d1.getDate()).padStart(2, '0');
@@ -117,13 +154,8 @@ export function fechaRangoBonito(inicio, fin) {
 }
 
 export function horaExacta(fecha) {
-    if (!fecha) return '-';
-
-    const d = new Date(fecha);
-    if (isNaN(d.getTime())) return '-';
-
-    // ✔ Ajuste Argentina: sumar 3 horas
-    d.setHours(d.getHours() + 3);
+    const d = parseFechaLocal(fecha);
+    if (!d) return '-';
 
     const h = String(d.getHours()).padStart(2, '0');
     const m = String(d.getMinutes()).padStart(2, '0');

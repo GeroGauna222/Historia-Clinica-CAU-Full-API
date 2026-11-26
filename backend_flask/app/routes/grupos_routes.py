@@ -71,6 +71,84 @@ def obtener_grupos():
         cursor.close(); conn.close()
 
 # =====================================================
+# 🔹 Grupos fijos con agenda propia (FKT y RPG)
+# =====================================================
+_GRUPOS_FIJOS = {
+    "FKT": ("Fisio-Kinesioterapia", "#0891B2"),
+    "RPG": ("Reeducación postural global", "#7C3AED"),
+}
+
+
+def _responder_grupo_fijo(codigo):
+    descripcion, color = _GRUPOS_FIJOS[codigo]
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            f"""
+            SELECT id, nombre, descripcion, color, es_rehabilitacion, consultorio, mostrar_en_pantalla
+            FROM grupos_profesionales
+            WHERE UPPER(TRIM(nombre)) = '{codigo}'
+            LIMIT 1
+            """
+        )
+        grupo = cursor.fetchone()
+
+        if not grupo:
+            cursor.execute(
+                """
+                INSERT INTO grupos_profesionales (nombre, descripcion, color, es_rehabilitacion)
+                VALUES (%s, %s, %s, 0)
+                """,
+                (codigo, descripcion, color),
+            )
+            conn.commit()
+            grupo = {
+                "id": cursor.lastrowid,
+                "nombre": codigo,
+                "descripcion": descripcion,
+                "color": color,
+                "es_rehabilitacion": False,
+                "consultorio": None,
+                "mostrar_en_pantalla": False,
+                "miembros": [],
+            }
+            return jsonify(grupo), 200
+
+        grupo["es_rehabilitacion"] = bool(grupo.get("es_rehabilitacion"))
+        grupo["mostrar_en_pantalla"] = bool(grupo.get("mostrar_en_pantalla"))
+
+        cursor.execute(
+            """
+            SELECT u.id, u.nombre, u.rol
+            FROM grupo_miembros gm
+            JOIN usuarios u ON gm.usuario_id = u.id
+            WHERE gm.grupo_id = %s
+            """,
+            (grupo["id"],),
+        )
+        grupo["miembros"] = cursor.fetchall()
+        return jsonify(grupo), 200
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"error": str(e)}), 500
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@bp_grupos.route("/api/grupos/fkt", methods=["GET"])
+@login_required
+def obtener_grupo_fkt():
+    return _responder_grupo_fijo("FKT")
+
+
+@bp_grupos.route("/api/grupos/rpg", methods=["GET"])
+@login_required
+def obtener_grupo_rpg():
+    return _responder_grupo_fijo("RPG")
+
+# =====================================================
 # 🔹 Obtener un grupo por ID
 # =====================================================
 @bp_grupos.route("/api/grupos/<int:grupo_id>", methods=["GET"])

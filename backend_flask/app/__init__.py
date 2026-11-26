@@ -11,8 +11,27 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from app.config import Config
 from app.auth import Usuario
 from app.database import get_connection
-from datetime import timedelta
+from datetime import date, datetime, timedelta, timezone
 from flask import send_from_directory
+from flask.json.provider import DefaultJSONProvider
+
+TZ_ARG = timezone(timedelta(hours=-3))
+
+
+class ArgentinaJSONProvider(DefaultJSONProvider):
+    """Serializa datetime sin zona horaria como hora de Argentina (-03:00) y date como YYYY-MM-DD."""
+
+    @staticmethod
+    def default(o):
+        if isinstance(o, datetime):
+            if o.tzinfo is None:
+                o = o.replace(tzinfo=TZ_ARG)
+            else:
+                o = o.astimezone(TZ_ARG)
+            return o.isoformat()
+        if isinstance(o, date):
+            return o.isoformat()
+        return DefaultJSONProvider.default(o)
 
 
 def build_cors_origins(environment, frontend_url, configured_origins):
@@ -45,6 +64,7 @@ def build_cors_origins(environment, frontend_url, configured_origins):
 # Crear app Flask
 # -------------------------
 app = Flask(__name__)
+app.json = ArgentinaJSONProvider(app)
 app.config.from_object(Config)
 app.config['FRONTEND_URL'] = os.getenv("FRONTEND_URL", "http://localhost")
 env = os.getenv("FLASK_ENV", "development")

@@ -1,6 +1,7 @@
 <script setup>
 import PacienteForm from '@/components/PacienteForm.vue';
 import pacienteService from '@/service/pacienteService';
+import { aFechaISOLocal } from '@/utils/formatDate';
 import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -13,14 +14,11 @@ onMounted(async () => {
     const res = await pacienteService.getPaciente(route.params.id);
     const p = res.data;
 
-    // Convertir fecha si existe
+    // Convertir fecha si existe sin desfase UTC
     if (p.fecha_nacimiento) {
-        try {
-            const fecha = new Date(p.fecha_nacimiento);
-            // aseguramos formato YYYY-MM-DD
-            p.fecha_nacimiento = fecha.toISOString().split('T')[0];
-        } catch (e) {
-            console.warn('Error al parsear fecha:', p.fecha_nacimiento);
+        const normalizada = aFechaISOLocal(p.fecha_nacimiento);
+        if (normalizada) {
+            p.fecha_nacimiento = normalizada;
         }
     }
 

@@ -15,6 +15,7 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 import api from '@/api/axios';
 import turnosService from '@/service/turnosService';
 import { useUserStore } from '@/stores/user';
+import { aFechaISOLocal } from '@/utils/formatDate';
 import Dashboard from './Dashboard.vue';
 
 enableAutoUnmount(afterEach);
@@ -59,7 +60,7 @@ describe('Dashboard: atención desde la lista de turnos del día', () => {
     beforeEach(() => {
         toastAdd.mockReset();
         for (const fn of Object.values(turnosService)) vi.mocked(fn).mockReset().mockResolvedValue({ data: {} });
-        localStorage.setItem('ultima_alerta_turnos_vista', new Date().toISOString().slice(0, 10));
+        localStorage.setItem('ultima_alerta_turnos_vista', aFechaISOLocal());
     });
 
     it('muestra los botones según el estado de atención de cada fila', async () => {

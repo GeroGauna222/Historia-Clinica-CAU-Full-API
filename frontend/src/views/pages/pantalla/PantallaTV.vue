@@ -1,46 +1,72 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import PantallaTarjetas from '@/components/pantalla/PantallaTarjetas.vue';
 import { usePantallaTV } from '@/composables/usePantallaTV';
+import { desbloquearAudio } from '@/utils/avisoSonoro';
+import logoCau from '@/assets/logo_cau_unsam2.png';
 import '@/assets/pantalla.css';
 
-const { estado, codigo, tarjetas, reconectando, sonidoActivo, activarSonido, iniciar, detener } = usePantallaTV();
+const { estado, codigo, tarjetas, reconectando, iniciar, detener } = usePantallaTV();
 
 const hora = ref('');
-const btnSonido = ref(null);
+const pantallaCompleta = ref(false);
 let relojTimer = null;
 function actualizarHora() {
     hora.value = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
 }
 
-// `autofocus` no actúa en un botón que aparece después del montaje: se enfoca a mano para poder activarlo con el control remoto.
-watch(
-    () => estado.value === 'vinculada' && !sonidoActivo.value,
-    async (visible) => {
-        if (visible) {
-            await nextTick();
-            btnSonido.value?.focus();
-        }
+// El navegador solo permite la pantalla completa como respuesta a un gesto del usuario (clic o tecla), nunca automáticamente.
+function sincronizarPantallaCompleta() {
+    pantallaCompleta.value = Boolean(document.fullscreenElement);
+}
+async function entrarPantallaCompleta() {
+    if (document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+    try {
+        await document.documentElement.requestFullscreen();
+    } catch {
+        // Sin permiso (p. ej. el navegador lo bloquea): la pantalla sigue funcionando en ventana.
     }
-);
+}
+async function alternarPantallaCompleta() {
+    if (document.fullscreenElement) {
+        await document.exitFullscreen?.();
+    } else {
+        await entrarPantallaCompleta();
+    }
+}
+function alPresionarTecla(e) {
+    desbloquearAudio();
+    if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) alternarPantallaCompleta();
+}
+function alApuntar() {
+    desbloquearAudio();
+}
 
 onMounted(() => {
     actualizarHora();
     relojTimer = setInterval(actualizarHora, 1000);
+    document.addEventListener('fullscreenchange', sincronizarPantallaCompleta);
+    window.addEventListener('keydown', alPresionarTecla);
+    window.addEventListener('pointerdown', alApuntar, true);
+    sincronizarPantallaCompleta();
+    desbloquearAudio();
     iniciar();
 });
 onBeforeUnmount(() => {
     clearInterval(relojTimer);
+    document.removeEventListener('fullscreenchange', sincronizarPantallaCompleta);
+    window.removeEventListener('keydown', alPresionarTecla);
+    window.removeEventListener('pointerdown', alApuntar, true);
     detener();
 });
 </script>
 
 <template>
-    <main class="pantalla-tv pantalla-paleta">
+    <main class="pantalla-tv pantalla-paleta" :class="{ completa: pantallaCompleta }">
         <header class="barra">
-            <span class="titulo">Turnos</span>
+            <img :src="logoCau" alt="CAU UNSAM" class="logo" />
             <span class="reloj">{{ hora }}</span>
-            <button v-if="estado === 'vinculada' && !sonidoActivo" ref="btnSonido" class="sonido" @click="activarSonido">Activar sonido</button>
+            <button v-if="!pantallaCompleta" class="pantalla-completa" type="button" title="Pantalla completa (tecla F)" @click="alternarPantallaCompleta">Pantalla completa</button>
         </header>
 
         <section v-if="estado === 'vinculada' && !reconectando" class="contenido">
@@ -63,7 +89,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* Los colores vienen de .pantalla-paleta (assets/pantalla.css): el televisor es siempre oscuro, sin depender del tema de la app. */
+/* Los colores vienen de .pantalla-paleta (assets/pantalla.css): el televisor es siempre blanco, sin depender del tema de la app. */
 .pantalla-tv {
     position: fixed;
     inset: 0;
@@ -71,38 +97,45 @@ onBeforeUnmount(() => {
     flex-direction: column;
     background: var(--pantalla-fondo);
     color: var(--pantalla-texto);
-    font-family: system-ui, sans-serif;
-    padding: 1.25rem 1.75rem;
-    gap: 1rem;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    padding: 1.1rem 2rem 0.9rem;
+    gap: 0.75rem;
     overflow: hidden;
+}
+.pantalla-tv.completa {
     cursor: none;
 }
 .barra {
     display: flex;
     align-items: center;
-    gap: 1.5rem;
+    gap: 1.25rem;
+    border-bottom: 2px solid var(--pantalla-marca);
+    padding-bottom: 0.55rem;
 }
-.titulo {
-    font-size: 2rem;
-    font-weight: 700;
+.logo {
+    display: block;
+    height: 3.25rem;
+    width: auto;
 }
 .reloj {
     margin-left: auto;
-    font-size: 2.5rem;
-    font-weight: 700;
+    font-size: 1.75rem;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
+    color: var(--pantalla-marca);
 }
-.sonido {
-    font-size: 1.5rem;
-    padding: 0.6rem 1.4rem;
-    border-radius: 0.6rem;
-    border: 2px solid var(--pantalla-acento);
-    background: transparent;
-    color: var(--pantalla-acento);
+.pantalla-completa {
+    font: inherit;
+    font-size: 1rem;
+    padding: 0.35rem 0.7rem;
+    border-radius: 0;
+    border: 1px solid var(--pantalla-marca);
+    background: var(--pantalla-fondo);
+    color: var(--pantalla-marca);
 }
-.sonido:focus-visible {
-    outline: 4px solid var(--pantalla-texto);
-    outline-offset: 4px;
+.pantalla-completa:focus-visible {
+    outline: 2px solid var(--pantalla-marca);
+    outline-offset: 2px;
 }
 .contenido {
     flex: 1;
@@ -124,12 +157,12 @@ onBeforeUnmount(() => {
     margin: 0;
 }
 .codigo {
-    font-size: clamp(5rem, 14vw, 14rem);
-    font-weight: 800;
-    letter-spacing: 0.15em;
+    font-size: clamp(4.5rem, 12vw, 11rem);
+    font-weight: 600;
+    letter-spacing: 0.12em;
     /* el espaciado se suma también tras la última letra: se compensa a la izquierda para que quede centrado */
-    padding-left: 0.15em;
-    color: var(--pantalla-acento);
+    padding-left: 0.12em;
+    color: var(--pantalla-marca);
     margin: 0;
 }
 </style>

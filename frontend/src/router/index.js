@@ -215,6 +215,18 @@ const router = createRouter({
                     component: () => import('../views/pages/turnos/ModuloRehabilitacion.vue'),
                     meta: { requiresAuth: true }
                 },
+                {
+                    path: 'grupo-fkt',
+                    name: 'GrupoFkt',
+                    component: () => import('../views/pages/turnos/GrupoFkt.vue'),
+                    meta: { requiresAuth: true }
+                },
+                {
+                    path: 'grupo-rpg',
+                    name: 'GrupoRpg',
+                    component: () => import('../views/pages/turnos/GrupoRpg.vue'),
+                    meta: { requiresAuth: true }
+                },
 
                 // 📌 Blockchain
                 {

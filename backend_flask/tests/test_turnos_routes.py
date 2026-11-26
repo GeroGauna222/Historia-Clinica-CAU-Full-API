@@ -1456,6 +1456,7 @@ def test_delete_de_rehabilitacion_borra_posteriores_y_deja_el_resto(client, monk
             {"id": 11, "fecha_inicio": datetime(2027, 3, 3, 10, 0)},
             {"id": 12, "fecha_inicio": datetime(2027, 4, 1, 9, 0)},
         ]],
+        rowcount=2,
     )
     fake_connection = FakeConnection(fake_cursor)
     monkeypatch.setattr(turnos_routes, "get_connection", lambda: fake_connection)
@@ -1469,6 +1470,30 @@ def test_delete_de_rehabilitacion_borra_posteriores_y_deja_el_resto(client, monk
     assert "turnos_grupales" in deletes[0][0]
     assert deletes[0][1] == (10, 11)
     assert fake_connection.committed is True
+
+
+def test_delete_de_rehabilitacion_informa_las_filas_que_la_base_borro(client, monkeypatch):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+    fake_cursor = FakeCursor(
+        fetchone_results=[{
+            "id": 10,
+            "grupo_id": 3,
+            "paciente_id": 9,
+            "fecha_inicio": datetime(2027, 3, 3, 9, 0),
+            "es_rehabilitacion": 1,
+        }],
+        fetchall_results=[[
+            {"id": 10, "fecha_inicio": datetime(2027, 3, 3, 9, 0)},
+            {"id": 11, "fecha_inicio": datetime(2027, 3, 3, 10, 0)},
+        ]],
+        rowcount=0,
+    )
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+
+    response = client.delete("/api/turnos/grupales/10", json={"ids": [10, 11]})
+
+    assert response.status_code == 200
+    assert response.get_json()["cantidad_eliminada"] == 0
 
 
 def test_delete_fuera_de_rehabilitacion_borra_solo_esa_fila(client, monkeypatch):

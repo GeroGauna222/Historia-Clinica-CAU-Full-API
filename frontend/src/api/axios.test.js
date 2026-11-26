@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const push = vi.fn();
 let rutaActual = { path: '/' };
+let rutaResuelta = null;
 vi.mock('@/router', () => ({
     default: {
         push: (...a) => push(...a),
+        resolve: () => rutaResuelta,
         currentRoute: {
             get value() {
                 return rutaActual;
@@ -16,7 +18,8 @@ vi.mock('@/router', () => ({
 import api from './axios';
 
 async function simular401(path, meta = {}) {
-    rutaActual = { path, meta };
+    // Una ruta ya navegada trae `matched`; la de arranque no.
+    rutaActual = { path, meta, matched: [{}] };
     const handler = api.interceptors.response.handlers[0].rejected;
     await handler({ response: { status: 401 } }).catch(() => {});
 }
@@ -44,5 +47,19 @@ describe('interceptor 401', () => {
     it('sigue sin redirigir en el login', async () => {
         await simular401('/auth/login');
         expect(push).not.toHaveBeenCalled();
+    });
+    it('durante el arranque (navegación inicial sin terminar) usa la URL real y no redirige en /pantalla', async () => {
+        rutaActual = { path: '/', meta: {}, matched: [] };
+        rutaResuelta = { path: '/pantalla', meta: { publica: true } };
+        const handler = api.interceptors.response.handlers[0].rejected;
+        await handler({ response: { status: 401 } }).catch(() => {});
+        expect(push).not.toHaveBeenCalled();
+    });
+    it('durante el arranque en una página privada igual redirige al login', async () => {
+        rutaActual = { path: '/', meta: {}, matched: [] };
+        rutaResuelta = { path: '/turnos', meta: {} };
+        const handler = api.interceptors.response.handlers[0].rejected;
+        await handler({ response: { status: 401 } }).catch(() => {});
+        expect(push).toHaveBeenCalledWith('/auth/login');
     });
 });

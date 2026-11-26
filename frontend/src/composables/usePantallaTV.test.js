@@ -104,19 +104,17 @@ describe('usePantallaTV', () => {
         expect(tv.reconectando.value).toBe(true);
     });
 
-    it('suena solo con un llamado posterior a la primera carga y solo con sonido activado', async () => {
+    it('suena en cada llamado nuevo después de la primera carga', async () => {
         window.localStorage.setItem(CLAVE_STORAGE, 'k');
         const tv = usePantallaTV();
         pantallaService.obtenerLlamados.mockResolvedValueOnce(vinculada(tarjeta('2026-11-16T10:00:00')));
         await tv.ciclo();
-        expect(reproducirAvisoSonoro).not.toHaveBeenCalled(); // primera carga
+        expect(reproducirAvisoSonoro).not.toHaveBeenCalled(); // primera carga: no es un llamado nuevo
 
         pantallaService.obtenerLlamados.mockResolvedValueOnce(vinculada(tarjeta('2026-11-16T10:05:00')));
         await tv.ciclo();
-        expect(reproducirAvisoSonoro).not.toHaveBeenCalled(); // sonido sin activar
+        expect(reproducirAvisoSonoro).toHaveBeenCalledTimes(1);
 
-        tv.activarSonido();
-        expect(reproducirAvisoSonoro).toHaveBeenCalledTimes(1); // el tono de prueba al activar
         pantallaService.obtenerLlamados.mockResolvedValueOnce(vinculada(tarjeta('2026-11-16T10:09:00')));
         await tv.ciclo();
         expect(reproducirAvisoSonoro).toHaveBeenCalledTimes(2);
@@ -125,15 +123,13 @@ describe('usePantallaTV', () => {
     it('al pasar de pendiente a vinculada la primera carga vinculada no suena', async () => {
         window.localStorage.setItem(CLAVE_STORAGE, 'k');
         const tv = usePantallaTV();
-        tv.activarSonido();
-        expect(reproducirAvisoSonoro).toHaveBeenCalledTimes(1);
 
         pantallaService.obtenerLlamados.mockResolvedValueOnce({ data: { estado: 'pendiente', codigo: 'K7M2QX' } });
         await tv.ciclo();
         pantallaService.obtenerLlamados.mockResolvedValueOnce(vinculada(tarjeta('2026-11-16T10:00:00')));
         await tv.ciclo();
         expect(tv.estado.value).toBe('vinculada');
-        expect(reproducirAvisoSonoro).toHaveBeenCalledTimes(1);
+        expect(reproducirAvisoSonoro).not.toHaveBeenCalled();
     });
 
     it('un error de red no marca reconectando antes de 30 s y las tarjetas siguen visibles', async () => {
@@ -291,7 +287,6 @@ describe('usePantallaTV', () => {
     ])('después de un %s la primera carga vinculada no suena', async (_nombre, interrumpir) => {
         window.localStorage.setItem(CLAVE_STORAGE, 'k');
         const tv = usePantallaTV();
-        tv.activarSonido();
         pantallaService.obtenerLlamados.mockResolvedValueOnce(vinculada(tarjeta('2026-11-16T10:00:00')));
         await tv.ciclo(); // (a) vinculada con llamados
         interrumpir();
@@ -300,7 +295,7 @@ describe('usePantallaTV', () => {
         await tv.ciclo(); // (c) vinculada con llamados (tras el 401 este ciclo antes pide una vinculación nueva)
         expect(tv.estado.value).toBe('vinculada');
         expect(tv.tarjetas.value[0].en_atencion[0].atencion_inicio).toBe('2026-11-16T10:30:00');
-        expect(reproducirAvisoSonoro).toHaveBeenCalledTimes(1); // solo el tono de prueba de activarSonido
+        expect(reproducirAvisoSonoro).not.toHaveBeenCalled(); // la primera carga después del corte no es un llamado nuevo
     });
 
     describe('iniciar / detener', () => {
@@ -349,8 +344,6 @@ describe('usePantallaTV', () => {
             const tv = usePantallaTV();
             pantallaService.obtenerLlamados.mockResolvedValueOnce(vinculada(tarjeta('2026-11-16T10:00:00')));
             await tv.ciclo();
-            tv.activarSonido();
-            expect(reproducirAvisoSonoro).toHaveBeenCalledTimes(1);
 
             const d = diferido();
             pantallaService.obtenerLlamados.mockReturnValueOnce(d.promesa);
@@ -360,7 +353,7 @@ describe('usePantallaTV', () => {
             await enVuelo;
 
             expect(tv.tarjetas.value[0].en_atencion[0].atencion_inicio).toBe('2026-11-16T10:00:00');
-            expect(reproducirAvisoSonoro).toHaveBeenCalledTimes(1);
+            expect(reproducirAvisoSonoro).not.toHaveBeenCalled();
         });
 
         it('se puede volver a iniciar después de detener: consulta de nuevo y el intervalo sigue activo', async () => {

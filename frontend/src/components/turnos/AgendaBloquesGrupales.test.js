@@ -12,6 +12,7 @@ vi.mock('@/service/turnosService', () => ({
         consultarBajaGrupal: vi.fn(),
         actualizarAsistenciaGrupal: vi.fn(),
         obtenerGrupoFkt: vi.fn(),
+        obtenerGrupoRpg: vi.fn(),
         listarGrupos: vi.fn(),
         obtenerUsuarioActual: vi.fn(),
         obtenerAusenciasPaciente: vi.fn(),
@@ -351,6 +352,54 @@ describe('AgendaBloquesGrupales', () => {
         expect(wrapper.text()).toContain('Martín Domínguez');
         expect(wrapper.find('[data-testid="select-filtro-grupo"]').exists()).toBe(false);
         expect(wrapper.find('[data-testid="btn-vista-equipo"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="sesiones-201"]').text()).toBe('1/1 sesiones de FKT');
+    });
+
+    it('en modo rpg muestra el contador sobre todas las sesiones del paciente', async () => {
+        vi.mocked(turnosService.obtenerGrupoRpg).mockResolvedValue({
+            data: { id: 8, nombre: 'RPG', color: '#7C3AED', es_rehabilitacion: false }
+        });
+        const wrapper = await mountComponent({
+            modo: 'rpg',
+            turnosFkt: [
+                { ...TURNOS_FKT_MOCK[0], id: 301, grupo_id: 8, grupo_nombre: 'RPG', start: '2026-11-18T10:00:00-03:00' },
+                { ...TURNOS_FKT_MOCK[0], id: 302, grupo_id: 8, grupo_nombre: 'RPG', start: '2026-11-25T10:00:00-03:00' }
+            ]
+        });
+
+        expect(turnosService.obtenerGrupoRpg).toHaveBeenCalledTimes(1);
+        expect(wrapper.text()).toContain('Grupo RPG');
+        expect(wrapper.find('[data-testid="sesiones-301"]').text()).toBe('1/2 sesiones de RPG');
+    });
+
+    it('marca al paciente de FKT con 2 faltas sin aviso en las últimas 10 sesiones', async () => {
+        const base = TURNOS_FKT_MOCK[0];
+        const serie = Array.from({ length: 10 }, (_, indice) => ({
+            ...base,
+            id: 400 + indice,
+            start: `2026-11-${String(indice + 1).padStart(2, '0')}T08:30:00-03:00`,
+            estado_asistencia: indice === 8 || indice === 9 ? 'sin_aviso' : 'presente',
+            ausencia: indice === 8 || indice === 9 ? 'sin_aviso' : null
+        }));
+        serie[7].start = '2026-11-18T08:30:00-03:00';
+        const wrapper = await mountComponent({ modo: 'fkt', turnosFkt: serie });
+
+        expect(wrapper.find('[data-testid="falta-seguido-407"]').text()).toBe('Falta seguido');
+    });
+
+    it('no marca al paciente de FKT con una sola falta sin aviso', async () => {
+        const base = TURNOS_FKT_MOCK[0];
+        const serie = Array.from({ length: 10 }, (_, indice) => ({
+            ...base,
+            id: 500 + indice,
+            start: `2026-10-${String(indice + 1).padStart(2, '0')}T08:30:00-03:00`,
+            estado_asistencia: indice === 9 ? 'sin_aviso' : 'presente',
+            ausencia: indice === 9 ? 'sin_aviso' : null
+        }));
+        serie[0].start = '2026-11-18T08:30:00-03:00';
+        const wrapper = await mountComponent({ modo: 'fkt', turnosFkt: serie });
+
+        expect(wrapper.find('[data-testid="falta-seguido-500"]').exists()).toBe(false);
     });
 
     it('al hacer clic en un botón rápido de asistencia actualiza sin abrir el modal de detalle', async () => {
@@ -517,6 +566,32 @@ describe('AgendaBloquesGrupales', () => {
         await wrapper.find('[data-testid="btn-confirmar-baja"]').trigger('click');
         await flushPromises();
         expect(turnosService.eliminarGrupal).toHaveBeenCalledWith(11, { ids: [11, 20] });
+    });
+
+    it('un segundo clic en Eliminar no dispara otra consulta mientras la primera sigue', async () => {
+        let resolver;
+        vi.mocked(turnosService.consultarBajaGrupal).mockImplementation(
+            () => new Promise((resolve) => {
+                resolver = resolve;
+            })
+        );
+        const wrapper = await mountComponent({ modo: 'rehab' });
+        await wrapper.find('[data-testid="paciente-row-11"]').trigger('click');
+        await flushPromises();
+        const deleteBtn = wrapper.findAll('[data-testid="modal-dialog"] button').find((b) => b.text().includes('Eliminar'));
+        await deleteBtn.trigger('click');
+        await deleteBtn.trigger('click');
+
+        expect(turnosService.consultarBajaGrupal).toHaveBeenCalledTimes(1);
+        resolver({
+            data: {
+                cantidad: 1,
+                ids: [11],
+                paciente_nombre: 'Ríos Benjamín',
+                grupo_nombre: 'Módulo 3 · Comunicación (CAA)'
+            }
+        });
+        await flushPromises();
     });
 
     it('en FKT eliminar saca solo el turno abierto', async () => {

@@ -31,7 +31,7 @@ export default defineConfig({
         proxy: {
             '/api': {
                 //target: 'http://web:5000', // 🔁 Cambiamos localhost → nombre del servicio del backend en Docker
-                target: 'http://localhost:5000',
+                target: 'http://127.0.0.1',
                 changeOrigin: true,
                 secure: false
             }

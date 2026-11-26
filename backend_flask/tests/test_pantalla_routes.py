@@ -50,7 +50,7 @@ def turno_fila(tipo, entidad_id, tid, paciente_id, nombre, apellido, estado="pre
 
 ENTIDADES = [
     {"tipo": "usuario", "id": 7, "nombre": "Dra. Pérez", "consultorio": "3"},
-    {"tipo": "grupo", "id": 2, "nombre": "Rehabilitación", "consultorio": "Gimnasio"},
+    {"tipo": "grupo", "id": 2, "nombre": "Rehabilitación", "consultorio": "Gimnasio", "color": "#059669"},
     {"tipo": "usuario", "id": 8, "nombre": "Dr. Sin Turnos", "consultorio": "4"},
 ]
 
@@ -80,7 +80,7 @@ def test_construir_tarjetas_separa_en_atencion_y_siguientes_con_nombre_abreviado
     assert [t["nombre"] for t in tarjetas] == ["Rehabilitación", "Dra. Pérez"]
     assert tarjetas == [
         {
-            "tipo": "grupo", "id": 2, "consultorio": "Gimnasio", "nombre": "Rehabilitación",
+            "tipo": "grupo", "id": 2, "consultorio": "Gimnasio", "nombre": "Rehabilitación", "color": "#059669",
             "en_atencion": [{"nombre": "Luis D.", "atencion_inicio": "2026-11-16T10:20:00"}],
             "siguientes": [],
         },
@@ -90,6 +90,13 @@ def test_construir_tarjetas_separa_en_atencion_y_siguientes_con_nombre_abreviado
             "siguientes": [{"nombre": "Juan P."}],  # el programado (no presente) no aparece
         },
     ]
+
+
+def test_construir_tarjetas_grupo_sin_color_valido_usa_el_verde_del_centro():
+    entidades = [{"tipo": "grupo", "id": 2, "nombre": "Rehab", "consultorio": "Sala", "color": "verde"}]
+    turnos = [turno_fila("grupo", 2, 4, 14, "Luis", "Díaz", grupal=1, atencion_inicio=datetime(2026, 11, 16, 10, 20))]
+    cursor = FakeCursor(fetchall_results=[entidades, turnos])
+    assert pantalla_routes.construir_tarjetas(cursor)[0]["color"] == "#0f766e"
 
 
 def test_construir_tarjetas_ejecuta_primero_entidades_y_luego_turnos_de_hoy():
@@ -135,7 +142,7 @@ def test_sql_turnos_hoy_no_trae_datos_sensibles_del_paciente():
 def test_sql_entidades_visibles_trae_alias_y_filtros_esperados():
     sql = norm(pantalla_routes.SQL_ENTIDADES_VISIBLES)
     for fragmento in ("'usuario' AS tipo", "'grupo' AS tipo", "u.id", "u.nombre", "u.consultorio",
-                      "g.id", "g.nombre", "g.consultorio"):
+                      "NULL AS color", "g.id", "g.nombre", "g.consultorio", "g.color"):
         assert fragmento in sql, fragmento
     assert "u.mostrar_en_pantalla = 1" in sql
     assert "u.activo = 1" in sql

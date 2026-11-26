@@ -119,6 +119,7 @@ const editForm = reactive({
 });
 const guardandoEdicion = ref(false);
 const eliminando = ref(false);
+const preparandoBaja = ref(false);
 
 const puedeEditarGrupal = () => ['director', 'administrativo', 'area'].includes((rolUsuario.value || '').toLowerCase().trim());
 
@@ -460,21 +461,26 @@ async function borrarTurnoGrupal(id, data) {
 }
 
 async function eliminarTurnoGrupal() {
-    if (!turnoSeleccionado.value) return;
+    if (!turnoSeleccionado.value || preparandoBaja.value || eliminando.value) return;
     if (!grupo.value?.es_rehabilitacion) {
         await borrarTurnoGrupal(turnoSeleccionado.value.id);
         return;
     }
     const turnoId = turnoSeleccionado.value.id;
-    const res = await api.get(`/turnos/grupales/${turnoId}/baja`, { withCredentials: true });
-    if (!turnoSeleccionado.value || turnoSeleccionado.value.id !== turnoId) return;
-    confirmacionBaja.value = {
-        turnoId,
-        ids: res.data.ids,
-        cantidad: res.data.cantidad,
-        paciente: res.data.paciente_nombre,
-        grupo: res.data.grupo_nombre
-    };
+    preparandoBaja.value = true;
+    try {
+        const res = await api.get(`/turnos/grupales/${turnoId}/baja`, { withCredentials: true });
+        if (!turnoSeleccionado.value || turnoSeleccionado.value.id !== turnoId) return;
+        confirmacionBaja.value = {
+            turnoId,
+            ids: res.data.ids,
+            cantidad: res.data.cantidad,
+            paciente: res.data.paciente_nombre,
+            grupo: res.data.grupo_nombre
+        };
+    } finally {
+        preparandoBaja.value = false;
+    }
 }
 
 async function confirmarBajaCalendario() {
@@ -735,7 +741,7 @@ onMounted(async () => {
                 <div class="flex justify-between pt-4 border-t border-[#E0F2FE] dark:border-slate-700">
                     <div class="flex gap-2">
                         <Button v-if="turnoSeleccionado.tipo === 'turno_grupal' && turnoSeleccionado.editable" label="Editar" icon="pi pi-pencil" text severity="warning" class="!rounded-lg" @click="abrirEdicionGrupal" />
-                        <Button v-if="turnoSeleccionado.tipo === 'turno_grupal' && turnoSeleccionado.editable" label="Eliminar" icon="pi pi-trash" text severity="danger" :loading="eliminando" class="!rounded-lg" @click="eliminarTurnoGrupal" />
+                        <Button v-if="turnoSeleccionado.tipo === 'turno_grupal' && turnoSeleccionado.editable" label="Eliminar" icon="pi pi-trash" text severity="danger" :loading="preparandoBaja || eliminando" :disabled="preparandoBaja || eliminando" class="!rounded-lg" @click="eliminarTurnoGrupal" />
                     </div>
                     <Button label="Cerrar" text severity="secondary" class="!rounded-lg" @click="mostrarModal = false" />
                 </div>

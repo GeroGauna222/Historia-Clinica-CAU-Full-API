@@ -98,7 +98,9 @@ const model = computed(() => {
             items: [
                 { label: 'Ver grupos', icon: 'pi pi-fw pi-users', to: '/grupos' },
                 { label: 'Crear grupo', icon: 'pi pi-plus', to: '/grupos/crear', visible: esDirector },
-                { label: 'Modulo de Rehabilitacion', icon: 'pi pi-fw pi-heart', to: '/modulo-rehabilitacion' }
+                { label: 'Modulo de Rehabilitacion', icon: 'pi pi-fw pi-heart', to: '/modulo-rehabilitacion' },
+                { label: 'Grupo FKT', icon: 'pi pi-fw pi-bolt', to: '/grupo-fkt' },
+                { label: 'Grupo RPG', icon: 'pi pi-fw pi-expand', to: '/grupo-rpg' }
             ]
         },
         {

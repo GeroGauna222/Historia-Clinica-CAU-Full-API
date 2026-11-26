@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '@/api/axios';
+import { fechaBonitaClinica } from '@/utils/formatDate';
 
 const route = useRoute();
 const router = useRouter();
@@ -75,7 +76,7 @@ onMounted(fetchEvolucion);
             <!-- 🌙 Card que respeta modo oscuro -->
             <div v-else-if="evolucion" class="app-card p-8 rounded-2xl shadow-md border transition">
                 <div class="flex justify-between items-start mb-5">
-                    <h2 class="text-2xl font-semibold">Evolución del {{ new Date(evolucion.fecha).toLocaleDateString() }}</h2>
+                    <h2 class="text-2xl font-semibold">Evolución del {{ fechaBonitaClinica(evolucion.fecha) }}</h2>
 
                     <!-- 🧾 Exportar PDF -->
                     <button @click="descargarEvolucionPDF" class="bg-blue-600 text-white px-4 py-2 rounded-lg shadow hover:bg-blue-700 transition flex items-center text-sm"><i class="pi pi-file-pdf mr-2"></i> Exportar esta evolución</button>

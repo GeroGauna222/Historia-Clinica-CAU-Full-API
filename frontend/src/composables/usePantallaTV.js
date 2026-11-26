@@ -45,7 +45,6 @@ export function usePantallaTV() {
     const codigo = ref('');
     const tarjetas = ref([]);
     const reconectando = ref(false);
-    const sonidoActivo = ref(false);
 
     let claveMemoria = null;
     let vistos = null;
@@ -101,7 +100,7 @@ export function usePantallaTV() {
             tarjetas.value = data.tarjetas;
             const r = detectarLlamadosNuevos(vistos, tarjetas.value);
             vistos = r.vistos;
-            if (r.nuevos && sonidoActivo.value) reproducirAvisoSonoro();
+            if (r.nuevos) reproducirAvisoSonoro();
         } catch (e) {
             if (!activo) return;
             const status = e?.response?.status;
@@ -125,11 +124,6 @@ export function usePantallaTV() {
         }
     }
 
-    function activarSonido() {
-        sonidoActivo.value = true;
-        reproducirAvisoSonoro(); // tono de prueba: confirma que se escucha
-    }
-
     function iniciar() {
         if (timer) return; // ya iniciado: evita un setInterval huérfano
         activo = true;
@@ -145,5 +139,5 @@ export function usePantallaTV() {
         timer = null;
     }
 
-    return { estado, codigo, tarjetas, reconectando, sonidoActivo, ciclo, activarSonido, iniciar, detener };
+    return { estado, codigo, tarjetas, reconectando, ciclo, iniciar, detener };
 }

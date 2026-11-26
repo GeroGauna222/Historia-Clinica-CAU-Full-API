@@ -3,7 +3,7 @@ import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import api from '@/api/axios';
 import { useUserStore } from '@/stores/user';
-import { fechaRangoBonito, fechaBonitaDashboard } from '@/utils/formatDate';
+import { aFechaISOLocal, fechaRangoBonito, fechaBonitaDashboard } from '@/utils/formatDate';
 import { claveTurno, idReal, accionesAtencion } from '@/utils/atencionTurnos';
 import turnosService from '@/service/turnosService';
 
@@ -193,7 +193,7 @@ onMounted(async () => {
 
     // Solo mostramos alerta a profesionales si tienen turnos programados hoy
     if (turnosHoy.value && turnosHoy.value.length > 0) {
-        const hoyStr = new Date().toISOString().slice(0, 10);
+        const hoyStr = aFechaISOLocal();
         let ultimaAlertaVista = null;
         try {
             ultimaAlertaVista = localStorage.getItem('ultima_alerta_turnos_vista');
@@ -208,7 +208,7 @@ onMounted(async () => {
 });
 
 const cerrarAlertaHoy = () => {
-    const hoyStr = new Date().toISOString().slice(0, 10);
+    const hoyStr = aFechaISOLocal();
     try {
         localStorage.setItem('ultima_alerta_turnos_vista', hoyStr);
     } catch (error) {

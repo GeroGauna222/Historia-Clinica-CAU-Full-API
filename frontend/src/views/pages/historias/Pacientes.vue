@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useToast } from 'primevue/usetoast';
 import api from '@/api/axios';
+import { parseFechaLocal } from '@/utils/formatDate';
 
 import DataTable from 'primevue/datatable';
 import Column from 'primevue/column';
@@ -96,8 +97,8 @@ const eliminarPacienteConfirmado = async () => {
 };
 
 const formatFecha = (fecha) => {
-    if (!fecha) return '-';
-    const d = new Date(fecha);
+    const d = parseFechaLocal(fecha);
+    if (!d) return '-';
     return new Intl.DateTimeFormat('es-AR', {
         day: '2-digit',
         month: '2-digit',
@@ -106,8 +107,8 @@ const formatFecha = (fecha) => {
 };
 
 const formatFechaHora = (iso) => {
-    if (!iso) return '-';
-    const d = new Date(iso);
+    const d = parseFechaLocal(iso);
+    if (!d) return '-';
     return new Intl.DateTimeFormat('es-AR', {
         day: '2-digit',
         month: '2-digit',
