@@ -57,7 +57,8 @@ const model = computed(() => {
         },
         {
             label: 'Pantalla de llamados',
-            visible: ['director', 'administrativo'].includes(userStore.rol?.toLowerCase().trim()),
+            // Oculta temporalmente del menú. La ruta /pantalla-de-llamados sigue existiendo.
+            visible: false,
             items: [{ label: 'Pantalla de llamados', icon: 'pi pi-fw pi-desktop', to: '/pantalla-de-llamados' }]
         },
         {
