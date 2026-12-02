@@ -339,7 +339,7 @@ const cerrarAlertaHoy = () => {
                                 <template #body="slotProps">
                                     <div class="flex flex-wrap items-center justify-end gap-1.5">
                                         <Button
-                                            v-if="!esAdmin && slotProps.data.estado_asistencia === 'programado'"
+                                            v-if="!esAdmin && slotProps.data.estado_asistencia === 'programado' && (!slotProps.data.es_grupal || slotProps.data.editable)"
                                             icon="pi pi-check"
                                             rounded
                                             size="small"

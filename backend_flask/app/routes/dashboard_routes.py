@@ -223,6 +223,7 @@ def get_dashboard():
                        0 AS es_grupal,
                        NULL AS grupo_id,
                        NULL AS grupo_nombre,
+                       0 AS permiso_grupal,
                        t.atencion_inicio, t.atencion_fin, NOW() AS ahora_db
                 FROM turnos t
                 JOIN pacientes p ON p.id = t.paciente_id
@@ -241,6 +242,7 @@ def get_dashboard():
                        1 AS es_grupal,
                        gp.id AS grupo_id,
                        gp.nombre AS grupo_nombre,
+                       gm.puede_gestionar_turnos AS permiso_grupal,
                        tg.atencion_inicio, tg.atencion_fin, NOW() AS ahora_db
                 FROM turnos_grupales tg
                 JOIN grupos_profesionales gp ON gp.id = tg.grupo_id
@@ -251,6 +253,10 @@ def get_dashboard():
                 ORDER BY fecha_inicio ASC
             """, (hoy, user_id, hoy, user_id))
             filas = cursor.fetchall()
+            for fila in filas:
+                permiso_grupal = fila.pop("permiso_grupal", False)
+                if fila.get("es_grupal"):
+                    fila["editable"] = rol != "profesional" or bool(permiso_grupal)
             anotar_estado_atencion(filas)  # antes de _formatear_turnos: necesita los datetime crudos
             data["turnos"] = _formatear_turnos(filas)
             data["turnos_hoy"] = len(data["turnos"])
@@ -270,7 +276,8 @@ def get_dashboard():
                            u.nombre AS profesional,
                            0 AS es_grupal,
                            NULL AS grupo_id,
-                           NULL AS grupo_nombre
+                           NULL AS grupo_nombre,
+                       0 AS permiso_grupal
                     FROM turnos t
                     JOIN pacientes p ON p.id = t.paciente_id
                     JOIN usuarios u ON u.id = t.usuario_id
@@ -287,7 +294,8 @@ def get_dashboard():
                            CONCAT('Grupo: ', gp.nombre) AS profesional,
                            1 AS es_grupal,
                            gp.id AS grupo_id,
-                           gp.nombre AS grupo_nombre
+                           gp.nombre AS grupo_nombre,
+                       gm.puede_gestionar_turnos AS permiso_grupal
                     FROM turnos_grupales tg
                     JOIN grupos_profesionales gp ON gp.id = tg.grupo_id
                     JOIN grupo_miembros gm ON gm.grupo_id = tg.grupo_id
@@ -302,7 +310,9 @@ def get_dashboard():
             if proximo_turno:
                 proximo_turno = _normalizar_row(proximo_turno)
                 proximo_turno["turnoId"] = proximo_turno["id"]
+                permiso_grupal = proximo_turno.pop("permiso_grupal", False)
                 if proximo_turno.get("es_grupal"):
+                    proximo_turno["editable"] = rol != "profesional" or bool(permiso_grupal)
                     proximo_turno["id"] = f"grupal-{proximo_turno['id']}"
                     proximo_turno["es_sobreturno"] = False
 
@@ -408,6 +418,10 @@ def get_dashboard():
                 ORDER BY fecha_inicio ASC
             """, (hoy, hoy))
             filas = cursor.fetchall()
+            for fila in filas:
+                permiso_grupal = fila.pop("permiso_grupal", False)
+                if fila.get("es_grupal"):
+                    fila["editable"] = rol != "profesional" or bool(permiso_grupal)
             anotar_estado_atencion(filas)  # antes de _formatear_turnos: necesita los datetime crudos
             data["turnos"] = _formatear_turnos(filas)
             data["turnos_hoy"] = len(data["turnos"])
@@ -456,7 +470,9 @@ def get_dashboard():
             if proximo_turno:
                 proximo_turno = _normalizar_row(proximo_turno)
                 proximo_turno["turnoId"] = proximo_turno["id"]
+                permiso_grupal = proximo_turno.pop("permiso_grupal", False)
                 if proximo_turno.get("es_grupal"):
+                    proximo_turno["editable"] = rol != "profesional" or bool(permiso_grupal)
                     proximo_turno["id"] = f"grupal-{proximo_turno['id']}"
                     proximo_turno["es_sobreturno"] = False
 

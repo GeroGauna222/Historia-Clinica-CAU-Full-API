@@ -10,6 +10,7 @@ import Dialog from 'primevue/dialog';
 import Skeleton from 'primevue/skeleton';
 import Select from 'primevue/select';
 import Avatar from 'primevue/avatar';
+import turnosService from '@/service/turnosService';
 
 const router = useRouter();
 const userStore = useUserStore();
@@ -116,6 +117,22 @@ async function quitarMiembro(m) {
     }
 }
 
+async function cambiarPermisoTurnos(m, event) {
+    const valorAnterior = Boolean(m.puede_gestionar_turnos);
+    const nuevoValor = Boolean(event.target.checked);
+    if (m.guardandoPermisoTurnos) return;
+    m.guardandoPermisoTurnos = true;
+    try {
+        const res = await turnosService.actualizarPermisoTurnosGrupales(grupoActual.value.id, m.id, nuevoValor);
+        m.puede_gestionar_turnos = Boolean(res.data.puede_gestionar_turnos);
+    } catch (err) {
+        event.target.checked = valorAnterior;
+        alert(err?.response?.data?.error || 'No se pudo actualizar el permiso.');
+    } finally {
+        m.guardandoPermisoTurnos = false;
+    }
+}
+
 function verCalendario(grupo) {
     router.push({ name: 'CalendarioGrupo', params: { grupoId: grupo.id } });
 }
@@ -196,6 +213,10 @@ function irPosteos(grupo) {
                                 <span class="text-xs text-muted-color capitalize">{{ m.rol }}</span>
                             </div>
                         </div>
+                        <label v-if="esDirector && m.rol === 'profesional'" class="flex items-center gap-2 text-sm">
+                            <input type="checkbox" :checked="Boolean(m.puede_gestionar_turnos)" :disabled="m.guardandoPermisoTurnos" @change="cambiarPermisoTurnos(m, $event)" />
+                            Gestiona turnos grupales
+                        </label>
                         <Button v-if="esDirector" icon="pi pi-times" text rounded severity="danger" @click="quitarMiembro(m)" v-tooltip.left="'Quitar del grupo'" />
                     </li>
                     <li v-if="miembros.length === 0" class="text-center py-4 text-muted-color text-sm">Este grupo aun no tiene miembros.</li>

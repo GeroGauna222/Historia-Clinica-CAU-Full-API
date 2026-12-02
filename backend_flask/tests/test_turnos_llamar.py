@@ -224,19 +224,15 @@ def test_asistencia_en_turno_grupal_via_ruta_individual_borra_la_atencion(client
     # No existe en turnos: cae al fallback de turnos_grupales.
     cursor, _ = preparar(monkeypatch, [None, {"id": 10}])
     r = client.patch("/api/turnos/10/asistencia", json={"estado_asistencia": "sin_aviso"})
-    assert r.status_code == 200
-    limpiezas = _limpiezas(cursor)
-    assert len(limpiezas) == 1
-    sql, params = limpiezas[0]
-    assert sql.startswith("UPDATE turnos_grupales ") and params == (10,)
-    assert _indice(cursor, LIMPIEZA) > _indice(cursor, "UPDATE turnos_grupales SET ausencia")
+    assert r.status_code == 403
+    assert _limpiezas(cursor) == []
 
 
 def test_asistencia_en_turno_grupal_via_ruta_individual_presente_no_borra(client, monkeypatch):
     login_as(client, MockUser(user_id=7, rol="profesional"))
     cursor, _ = preparar(monkeypatch, [None, {"id": 10}])
     r = client.patch("/api/turnos/10/asistencia", json={"estado_asistencia": "presente"})
-    assert r.status_code == 200
+    assert r.status_code == 403
     assert _limpiezas(cursor) == []
 
 

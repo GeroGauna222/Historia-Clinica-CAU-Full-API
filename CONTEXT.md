@@ -14,6 +14,9 @@ _Avoid_: Sala, box, lugar de atención
 Turno de un único paciente en la agenda compartida de un grupo; no es una sesión donde varios pacientes se atienden juntos.
 _Avoid_: Sesión de grupo, sesión grupal
 
+**Permiso para gestionar turnos grupales**:
+Autorización que concede un directivo a un miembro con rol `profesional` para crear, editar, dar de baja y registrar la asistencia de **Turnos grupales** en la agenda de ese grupo.
+
 **Franja horaria**:
 Bloque de tiempo dentro de un día (definido por su hora de inicio) que agrupa visualmente todos los **Turnos grupales** citados a esa misma hora en las vistas de **Módulo de Rehabilitación**, **FKT** y **RPG**.
 _Avoid_: Slot, hueco, turno colectivo
@@ -28,7 +31,7 @@ Grupo único en la base de datos (`nombre = 'FKT'`, no marcado como de rehabilit
 Grupo único en la base de datos (`nombre = 'RPG'`, no marcado como de rehabilitación) con entrada propia en la barra lateral y agenda por bloques dedicada, del mismo tipo que **FKT** y sin mezclarse con el **Módulo de Rehabilitación**. En el menú se identifica con el ícono de expandir.
 
 **Tanda anual**:
-Carga, en un solo guardado, del año de **Turnos grupales** de un paciente en el **Módulo de Rehabilitación**. El paciente y la fecha de inicio son comunes. Cada línea es un grupo con sus días, su hora, su frecuencia (cada 1, 2, 3 o 4 semanas), su duración, su motivo y sus observaciones. El día en que se cumple el año queda afuera. La serie no se renueva sola.
+Carga, en un solo guardado, del año de **Turnos grupales** de un paciente en el **Módulo de Rehabilitación**. El paciente y la fecha de inicio son comunes. Cada línea define los días, la hora, la frecuencia (cada 1, 2, 3 o 4 semanas), la duración, el motivo y las observaciones de un grupo. El día en que se cumple el año queda afuera. La serie no se renueva sola.
 _Avoid_: Tanda eterna, sesiones infinitas
 
 **Sesión**:
@@ -79,7 +82,10 @@ _Avoid_: Emparejar, parear, dar de alta la pantalla
 - Volver a **Llamar** un turno que ya está **En atención** solo repite el tono en la **Pantalla de llamados**; no cambia nada más
 - No se puede **Llamar** a un paciente ausente ni a un turno que no es de hoy; **Llamar** a un paciente que figura como programado lo pasa a presente
 - Marcar ausente o volver a "programado" un turno borra su atención; reprogramarlo también, y si cambia de día su asistencia vuelve a "programado"
-- "Profesional" en estas reglas es cualquier usuario con agenda propia, sea de rol `profesional` o `area`
+- "Profesional" en las reglas de llamados es cualquier usuario con agenda propia, sea de rol `profesional` o `area`
+- El **Permiso para gestionar turnos grupales** corresponde a una única membresía, y solo un directivo lo concede o revoca. Los roles `director`, `administrativo` y `area` gestionan turnos por sus permisos de rol.
+- El **Permiso para gestionar turnos grupales** permite editar, dar de baja o actualizar la asistencia de cualquier turno del grupo habilitado, independientemente de quién lo cargó. Cada tanda creada con este permiso pertenece a un solo grupo.
+- Al desactivar una cuenta, sus permisos para gestionar turnos grupales se revocan. Si la cuenta se reactiva, un directivo debe habilitarla de nuevo en cada grupo.
 - Una **Tanda anual** del **Módulo de Rehabilitación** anota un año de **Turnos grupales**. **FKT** y **RPG** siguen cargando la tanda por cantidad de **Sesiones**, y un turno simple sigue siendo un solo **Turno grupal**
 - Eliminar un **Turno grupal** de un grupo de rehabilitación borra ese turno y todos los posteriores del mismo paciente en ese grupo: es la agenda del grupo junta. Un turno anterior, incluso uno más temprano del mismo día, queda. Un turno de la agenda propia de un profesional no se toca
 - Eliminar acepta un solo clic. Mientras prepara la confirmación, el botón queda en carga y otro clic no dispara otra consulta. El aviso final dice cuántas filas borró la base
@@ -90,6 +96,9 @@ _Avoid_: Emparejar, parear, dar de alta la pantalla
 
 > **Dev:** "Si la Dra. Gómez atiende hoy en otro lado, ¿cambio el **Consultorio** del turno?"
 > **Domain expert:** "No, el **Consultorio** es del profesional, no del turno. Se cambia en el profesional y aplica a todos sus turnos."
+
+> **Dev:** "Si un miembro está habilitado en dos grupos, ¿puede usar una misma **Tanda anual** para ambos?"
+> **Domain expert:** "Carga una tanda por grupo, usando el permiso correspondiente."
 
 ## Flagged ambiguities
 

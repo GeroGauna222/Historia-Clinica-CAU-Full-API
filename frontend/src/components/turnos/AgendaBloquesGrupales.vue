@@ -24,7 +24,6 @@ const props = defineProps({
 const toast = useToast();
 
 const REHAB_COLOR_DEFAULT = '#059669';
-const FKT_COLOR_DEFAULT = '#0891B2';
 const GRUPOS_DEDICADOS = {
     fkt: {
         titulo: 'Grupo FKT',
@@ -74,6 +73,10 @@ const NOMBRES_DIAS_HABILES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie'];
 const rolUsuario = ref('');
 const gruposRehab = ref([]);
 const grupoDedicado = ref(null);
+const grupoAnualProfesional = ref('');
+const gruposDisponiblesCreacion = computed(() => rolUsuario.value === 'profesional'
+    ? gruposRehab.value.filter((grupo) => grupo.puede_gestionar_turnos_grupales)
+    : gruposRehab.value);
 const filtroGrupoId = ref('');
 const turnos = ref([]);
 const cargando = ref(false);
@@ -226,7 +229,9 @@ function obtenerIniciales(nombre) {
 }
 
 function canEdit() {
-    return ['director', 'administrativo', 'area'].includes((rolUsuario.value || '').toLowerCase().trim());
+    if (['director', 'administrativo', 'area'].includes((rolUsuario.value || '').toLowerCase().trim())) return true;
+    if (esModoDedicado.value) return Boolean(grupoDedicado.value?.puede_gestionar_turnos_grupales);
+    return gruposRehab.value.some((grupo) => grupo.puede_gestionar_turnos_grupales);
 }
 
 const configDedicado = computed(() => GRUPOS_DEDICADOS[props.modo] || null);
@@ -419,6 +424,7 @@ async function cargarContexto() {
         const [resMe, resGrupos] = await Promise.all([turnosService.obtenerUsuarioActual(), turnosService.listarGrupos()]);
         rolUsuario.value = (resMe.data?.rol || '').toLowerCase().trim();
         gruposRehab.value = (resGrupos.data || []).filter((g) => Boolean(g.es_rehabilitacion));
+        grupoAnualProfesional.value = gruposDisponiblesCreacion.value[0]?.id || '';
     }
 }
 
@@ -510,14 +516,23 @@ function abrirModalNuevo(horaPrefill = '08:30') {
     pacientes.value = [];
     if (esModoDedicado.value) {
         nuevo.grupo_id = grupoDedicado.value?.id || '';
-    } else if (filtroGrupoId.value) {
+    } else if (gruposDisponiblesCreacion.value.some((grupo) => Number(grupo.id) === Number(filtroGrupoId.value))) {
         nuevo.grupo_id = filtroGrupoId.value;
-    } else if (gruposRehab.value.length === 1) {
-        nuevo.grupo_id = gruposRehab.value[0].id;
+    } else if (gruposDisponiblesCreacion.value.length === 1) {
+        nuevo.grupo_id = gruposDisponiblesCreacion.value[0].id;
     } else {
         nuevo.grupo_id = '';
     }
+    grupoAnualProfesional.value = nuevo.grupo_id || gruposDisponiblesCreacion.value[0]?.id || '';
     modalNuevoVisible.value = true;
+}
+
+async function refrescarPermisoDenegado(error) {
+    if (error?.response?.status !== 403) return;
+    modalNuevoVisible.value = false;
+    modalEditarVisible.value = false;
+    detalleVisible.value = false;
+    await Promise.allSettled([cargarContexto(), cargarTurnos()]);
 }
 
 async function cambiarAsistenciaRapida(turno, estado) {
@@ -533,6 +548,7 @@ async function cambiarAsistenciaRapida(turno, estado) {
         }
         toast.add({ severity: 'success', summary: 'Estado de asistencia', detail: 'Asistencia actualizada.', life: 2500 });
     } catch (e) {
+        await refrescarPermisoDenegado(e);
         console.error(e);
         toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo actualizar el estado de asistencia.', life: 3500 });
     } finally {
@@ -575,6 +591,7 @@ async function guardarAsistenciaDetalle(estado) {
         }
         toast.add({ severity: 'success', summary: 'Estado de asistencia', detail: 'Se actualizó el estado de asistencia correctamente.', life: 3000 });
     } catch (e) {
+        await refrescarPermisoDenegado(e);
         console.error(e);
         toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo actualizar el estado de asistencia.', life: 3500 });
     } finally {
@@ -594,12 +611,12 @@ const previewAnual = computed(() => {
     if (esModoDedicado.value || nuevo.modo_creacion !== 'tanda' || !nuevo.fecha_base) {
         return { total: 0, porLinea: [], error: null };
     }
-    const completas = lineasTanda.value.filter((linea) => linea.grupo_id && linea.dias.length && linea.hora && Number(linea.duracion_minutos) >= 5);
+    const completas = lineasTanda.value.filter((linea) => (rolUsuario.value === 'profesional' ? grupoAnualProfesional.value : linea.grupo_id) && linea.dias.length && linea.hora && Number(linea.duracion_minutos) >= 5);
     if (!completas.length) return { total: 0, porLinea: [], error: null };
     return previewTandaAnual({
         fechaInicio: nuevo.fecha_base,
         lineas: completas.map((linea) => ({
-            grupo_id: linea.grupo_id,
+            grupo_id: rolUsuario.value === 'profesional' ? grupoAnualProfesional.value : linea.grupo_id,
             dias: linea.dias,
             hora: linea.hora,
             frecuencia: linea.frecuencia_semanas,
@@ -615,15 +632,15 @@ const textoResumenTandaAnual = computed(() => {
 });
 
 async function crearTandaAnual() {
-    if (!nuevo.fecha_base || !nuevo.paciente) return;
-    if (lineasTanda.value.some((linea) => !linea.grupo_id || !linea.dias.length || !linea.hora || Number(linea.duracion_minutos) < 5)) {
+    if (!nuevo.fecha_base || !nuevo.paciente || !canEdit()) return;
+    if (lineasTanda.value.some((linea) => !(rolUsuario.value === 'profesional' ? grupoAnualProfesional.value : linea.grupo_id) || !linea.dias.length || !linea.hora || Number(linea.duracion_minutos) < 5)) {
         errorTandaAnual.value = 'Cada línea necesita grupo, día, hora y duración de 5 minutos o más.';
         return;
     }
     const preview = previewTandaAnual({
         fechaInicio: nuevo.fecha_base,
         lineas: lineasTanda.value.map((linea) => ({
-            grupo_id: linea.grupo_id,
+            grupo_id: rolUsuario.value === 'profesional' ? grupoAnualProfesional.value : linea.grupo_id,
             dias: linea.dias,
             hora: linea.hora,
             frecuencia: linea.frecuencia_semanas,
@@ -642,7 +659,7 @@ async function crearTandaAnual() {
             paciente_id: nuevo.paciente.id,
             fecha_inicio: nuevo.fecha_base,
             lineas: lineasTanda.value.map((linea) => ({
-                grupo_id: Number(linea.grupo_id),
+                grupo_id: Number(rolUsuario.value === 'profesional' ? grupoAnualProfesional.value : linea.grupo_id),
                 dias_semana: [...linea.dias],
                 hora: linea.hora,
                 frecuencia_semanas: Number(linea.frecuencia_semanas),
@@ -655,7 +672,13 @@ async function crearTandaAnual() {
         modalNuevoVisible.value = false;
         await cargarTurnos();
     } catch (e) {
-        errorTandaAnual.value = e?.response?.data?.error || 'No se pudo crear la tanda.';
+        const detalle = e?.response?.data?.error || 'No se pudo crear la tanda.';
+        if (e?.response?.status === 403) {
+            toast.add({ severity: 'error', summary: 'Error', detail: detalle, life: 4000 });
+            await refrescarPermisoDenegado(e);
+        } else {
+            errorTandaAnual.value = detalle;
+        }
     } finally {
         guardandoNuevo.value = false;
     }
@@ -669,7 +692,7 @@ async function crearTurno() {
     const esTanda = nuevo.modo_creacion === 'tanda';
     const fechaInicioRef = esTanda ? `${nuevo.fecha_base}T${nuevo.hora_tanda}:00` : nuevo.fecha_inicio;
     const grupoIdFinal = esModoDedicado.value ? grupoDedicado.value?.id : nuevo.grupo_id;
-    if (!grupoIdFinal || !fechaInicioRef || !nuevo.paciente) return;
+    if (!grupoIdFinal || !fechaInicioRef || !nuevo.paciente || !canEdit()) return;
 
     const fechaFin = sumarMinutosISO(fechaInicioRef, nuevo.duracion_minutos);
     if (!fechaFin) {
@@ -718,6 +741,7 @@ async function crearTurno() {
         modalNuevoVisible.value = false;
         await cargarTurnos();
     } catch (e) {
+        await refrescarPermisoDenegado(e);
         console.error(e);
         toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo crear el turno.', life: 4000 });
     } finally {
@@ -757,6 +781,7 @@ async function guardarEdicion() {
         detalleVisible.value = false;
         await cargarTurnos();
     } catch (e) {
+        await refrescarPermisoDenegado(e);
         console.error(e);
         toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo actualizar el turno.', life: 4000 });
     } finally {
@@ -773,6 +798,7 @@ async function eliminarTurno() {
         await cargarTurnos();
         toast.add({ severity: 'success', summary: 'Turno eliminado', detail: 'El turno grupal fue eliminado.', life: 3000 });
     } catch (e) {
+        await refrescarPermisoDenegado(e);
         console.error(e);
         toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo eliminar el turno.', life: 4000 });
     } finally {
@@ -799,6 +825,7 @@ async function pedirBaja() {
             grupo: res.data.grupo_nombre
         };
     } catch (e) {
+        await refrescarPermisoDenegado(e);
         toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo preparar la baja.', life: 4000 });
     } finally {
         preparandoBaja.value = false;
@@ -822,6 +849,7 @@ async function confirmarBaja() {
             life: 3000
         });
     } catch (e) {
+        await refrescarPermisoDenegado(e);
         toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo eliminar el turno.', life: 4000 });
     } finally {
         eliminando.value = false;
@@ -1100,7 +1128,7 @@ onMounted(async () => {
                             </div>
                         </div>
 
-                        <div class="flex flex-wrap items-center gap-1.5" @click.stop>
+                        <div v-if="turno.editable" class="flex flex-wrap items-center gap-1.5" @click.stop>
                             <button
                                 v-for="acc in ACCIONES_ASISTENCIA"
                                 :key="acc.key"
@@ -1157,7 +1185,7 @@ onMounted(async () => {
                                 </div>
                             </div>
 
-                            <div class="flex flex-wrap items-center gap-1" @click.stop>
+                            <div v-if="turno.editable" class="flex flex-wrap items-center gap-1" @click.stop>
                                 <button
                                     v-for="acc in ACCIONES_ASISTENCIA"
                                     :key="acc.key"
@@ -1215,7 +1243,7 @@ onMounted(async () => {
                         class="w-full px-3 py-2 rounded-lg border border-surface bg-surface-0 text-sm text-color font-sans focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer"
                     >
                         <option value="" disabled>Seleccionar grupo</option>
-                        <option v-for="g in gruposRehab" :key="g.id" :value="g.id">{{ g.nombre }}</option>
+                        <option v-for="g in gruposDisponiblesCreacion" :key="g.id" :value="g.id">{{ g.nombre }}</option>
                     </select>
                 </div>
                 <div v-else-if="esModoDedicado" class="flex items-center justify-between px-3 py-2 rounded-lg bg-subtle border border-surface text-sm">
@@ -1274,6 +1302,13 @@ onMounted(async () => {
                         <label class="font-heading font-semibold text-sm block mb-1.5 text-color">Fecha de inicio</label>
                         <InputText data-testid="input-tanda-fecha-base" type="date" v-model="nuevo.fecha_base" class="w-full" />
                     </div>
+                    <div v-if="rolUsuario === 'profesional'">
+                        <label class="font-heading font-semibold text-sm block mb-1.5 text-color">Grupo de la tanda</label>
+                        <select v-model="grupoAnualProfesional" data-testid="select-grupo-tanda-profesional" class="w-full px-3 py-2 rounded-lg border border-surface bg-surface-0 text-sm text-color">
+                            <option value="" disabled>Seleccionar grupo autorizado</option>
+                            <option v-for="g in gruposDisponiblesCreacion" :key="g.id" :value="g.id">{{ g.nombre }}</option>
+                        </select>
+                    </div>
                     <div
                         v-for="(linea, indice) in lineasTanda"
                         :key="indice"
@@ -1292,9 +1327,9 @@ onMounted(async () => {
                                 Quitar
                             </button>
                         </div>
-                        <select v-model="linea.grupo_id" :data-testid="`select-linea-grupo-${indice}`" class="w-full px-3 py-2 rounded-lg border border-surface bg-surface-0 text-sm text-color">
+                        <select v-if="rolUsuario !== 'profesional'" v-model="linea.grupo_id" :data-testid="`select-linea-grupo-${indice}`" class="w-full px-3 py-2 rounded-lg border border-surface bg-surface-0 text-sm text-color">
                             <option value="" disabled>Seleccionar grupo</option>
-                            <option v-for="g in gruposRehab" :key="g.id" :value="g.id">{{ g.nombre }}</option>
+                            <option v-for="g in gruposDisponiblesCreacion" :key="g.id" :value="g.id">{{ g.nombre }}</option>
                         </select>
                         <div class="flex flex-wrap gap-1.5">
                             <button
@@ -1404,7 +1439,7 @@ onMounted(async () => {
 
                     <div class="p-3 rounded-lg bg-subtle border border-surface space-y-2">
                         <span class="font-semibold text-muted-color text-xs block"><i class="pi pi-check-square mr-1 text-primary"></i>Asistencia del Paciente:</span>
-                        <div class="flex flex-wrap gap-2 pt-1">
+                        <div v-if="seleccionado.editable" class="flex flex-wrap gap-2 pt-1">
                             <Button
                                 label="Programado"
                                 icon="pi pi-calendar"

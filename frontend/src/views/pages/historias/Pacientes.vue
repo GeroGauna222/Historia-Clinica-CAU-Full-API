@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useToast } from 'primevue/usetoast';
 import api from '@/api/axios';
+import turnosService from '@/service/turnosService';
 import { parseFechaLocal } from '@/utils/formatDate';
 
 import DataTable from 'primevue/datatable';
@@ -41,6 +42,9 @@ const guardandoEditTurno = ref(false);
 // Estado Eliminación de Turno dentro del Historial
 const turnoAEliminar = ref(null);
 const mostrarEliminarTurnoDialog = ref(false);
+const previewBajaTurno = ref(null);
+const preparandoBajaTurno = ref(false);
+const eliminandoTurno = ref(false);
 
 const opcionesAsistencia = [
     { label: 'Programado', value: 'programado' },
@@ -147,6 +151,7 @@ const cambiarAsistenciaTurno = async (turno, estado) => {
     } catch (e) {
         console.error(e);
         toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo actualizar la asistencia.', life: 3500 });
+        if (e?.response?.status === 403 && pacienteHistorial.value) await verHistorial(pacienteHistorial.value);
     }
 };
 
@@ -162,9 +167,9 @@ const guardarEdicionTurno = async () => {
     guardandoEditTurno.value = true;
     try {
         const isGrupal = turnoAEditar.value.tipo === 'grupal';
-        const url = isGrupal ? `/turnos/grupales/${turnoAEditar.value.turnoId}` : `/turnos/${turnoAEditar.value.turnoId}`;
         const payload = { motivo: editMotivo.value, observaciones: editObservaciones.value };
-        await api.put(url, payload, { withCredentials: true });
+        if (isGrupal) await turnosService.actualizarGrupal(turnoAEditar.value.turnoId, payload);
+        else await api.put(`/turnos/${turnoAEditar.value.turnoId}`, payload, { withCredentials: true });
 
         turnoAEditar.value.description = editMotivo.value;
         turnoAEditar.value.observaciones = editObservaciones.value;
@@ -173,30 +178,57 @@ const guardarEdicionTurno = async () => {
     } catch (e) {
         console.error(e);
         toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo actualizar el turno.', life: 3500 });
+        if (e?.response?.status === 403 && pacienteHistorial.value) await verHistorial(pacienteHistorial.value);
     } finally {
         guardandoEditTurno.value = false;
     }
 };
 
-const confirmarEliminarTurno = (turno) => {
+const confirmarEliminarTurno = async (turno) => {
+    if (preparandoBajaTurno.value || eliminandoTurno.value) return;
     turnoAEliminar.value = turno;
+    previewBajaTurno.value = null;
+    if (turno.tipo === 'grupal') {
+        preparandoBajaTurno.value = true;
+        try {
+            previewBajaTurno.value = (await turnosService.consultarBajaGrupal(turno.turnoId)).data;
+        } catch (e) {
+            toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo preparar la baja del turno.', life: 3500 });
+            if (e?.response?.status === 403 && pacienteHistorial.value) await verHistorial(pacienteHistorial.value);
+            return;
+        } finally {
+            preparandoBajaTurno.value = false;
+        }
+    }
     mostrarEliminarTurnoDialog.value = true;
 };
 
 const eliminarTurnoConfirmado = async () => {
-    if (!turnoAEliminar.value) return;
+    if (!turnoAEliminar.value || eliminandoTurno.value) return;
+    const turno = turnoAEliminar.value;
+    const isGrupal = turno.tipo === 'grupal';
+    eliminandoTurno.value = true;
     try {
-        const isGrupal = turnoAEliminar.value.tipo === 'grupal';
-        const url = isGrupal ? `/turnos/grupales/${turnoAEliminar.value.turnoId}` : `/turnos/${turnoAEliminar.value.turnoId}`;
-        await api.delete(url, { withCredentials: true });
-
-        turnosHistorial.value = turnosHistorial.value.filter((t) => t.id !== turnoAEliminar.value.id);
+        let cantidad = 1;
+        if (isGrupal) {
+            const { data } = await turnosService.eliminarGrupal(turno.turnoId, { ids: previewBajaTurno.value.ids });
+            cantidad = data.cantidad_eliminada;
+        } else {
+            await api.delete(`/turnos/${turno.turnoId}`, { withCredentials: true });
+            turnosHistorial.value = turnosHistorial.value.filter((t) => t.id !== turno.id);
+        }
         mostrarEliminarTurnoDialog.value = false;
         turnoAEliminar.value = null;
-        toast.add({ severity: 'success', summary: 'Eliminado', detail: 'Turno eliminado correctamente.', life: 3000 });
+        toast.add({ severity: 'success', summary: 'Eliminado', detail: `Turnos eliminados: ${cantidad}.`, life: 3000 });
+        if (isGrupal && pacienteHistorial.value) await verHistorial(pacienteHistorial.value);
     } catch (e) {
-        console.error(e);
-        toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo eliminar el turno.', life: 3500 });
+        toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.error || 'No se pudo eliminar el turno.', life: 3500 });
+        if (e?.response?.status === 403 && pacienteHistorial.value) {
+            mostrarEliminarTurnoDialog.value = false;
+            await verHistorial(pacienteHistorial.value);
+        }
+    } finally {
+        eliminandoTurno.value = false;
     }
 };
 </script>
@@ -333,6 +365,7 @@ const eliminarTurnoConfirmado = async () => {
                                 optionLabel="label"
                                 optionValue="value"
                                 class="w-full text-xs"
+                                :disabled="slotProps.data.tipo === 'grupal' && !slotProps.data.editable"
                                 @update:modelValue="(val) => cambiarAsistenciaTurno(slotProps.data, val)"
                             />
                         </template>
@@ -341,8 +374,8 @@ const eliminarTurnoConfirmado = async () => {
                     <Column header="Acciones" headerClass="text-right" bodyClass="text-right" style="width: 100px">
                         <template #body="slotProps">
                             <div class="flex justify-end gap-1">
-                                <Button icon="pi pi-pencil" text rounded severity="info" title="Editar Turno" @click="abrirEditarTurno(slotProps.data)" />
-                                <Button icon="pi pi-trash" text rounded severity="danger" title="Eliminar Turno" @click="confirmarEliminarTurno(slotProps.data)" />
+                                <Button v-if="slotProps.data.tipo !== 'grupal' || slotProps.data.editable" icon="pi pi-pencil" text rounded severity="info" title="Editar Turno" @click="abrirEditarTurno(slotProps.data)" />
+                                <Button v-if="slotProps.data.tipo !== 'grupal' || slotProps.data.editable" icon="pi pi-trash" text rounded severity="danger" title="Eliminar Turno" :disabled="preparandoBajaTurno || eliminandoTurno" @click="confirmarEliminarTurno(slotProps.data)" />
                             </div>
                         </template>
                     </Column>
@@ -377,11 +410,14 @@ const eliminarTurnoConfirmado = async () => {
         <Dialog v-model:visible="mostrarEliminarTurnoDialog" modal header="Eliminar Turno" :style="{ width: '400px' }" :draggable="false">
             <div class="flex items-center gap-3 mb-4">
                 <i class="pi pi-exclamation-triangle text-status-sin-aviso-fg text-3xl"></i>
-                <p class="text-sm">¿Estás seguro de que deseas eliminar este turno? Esta acción no se puede deshacer.</p>
+                <p v-if="previewBajaTurno?.alcance === 'posteriores_del_grupo'" class="text-sm">
+                    Se eliminarán {{ previewBajaTurno.cantidad }} turnos de {{ previewBajaTurno.paciente_nombre }} en {{ previewBajaTurno.grupo_nombre }} desde este turno en adelante.
+                </p>
+                <p v-else class="text-sm">¿Estás seguro de que deseas eliminar este turno? Esta acción no se puede deshacer.</p>
             </div>
             <template #footer>
                 <Button label="Cancelar" text severity="secondary" @click="mostrarEliminarTurnoDialog = false" />
-                <Button label="Sí, Eliminar" severity="danger" icon="pi pi-trash" @click="eliminarTurnoConfirmado" />
+                <Button label="Sí, Eliminar" severity="danger" icon="pi pi-trash" :loading="eliminandoTurno" :disabled="eliminandoTurno" @click="eliminarTurnoConfirmado" />
             </template>
         </Dialog>
     </div>
