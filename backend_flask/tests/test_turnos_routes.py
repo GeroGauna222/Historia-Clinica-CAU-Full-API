@@ -1468,7 +1468,7 @@ def test_delete_de_rehabilitacion_borra_posteriores_y_deja_el_resto(client, monk
     deletes = [(query, params) for query, params in fake_cursor.executed if query.strip().upper().startswith("DELETE")]
     assert len(deletes) == 1
     assert "turnos_grupales" in deletes[0][0]
-    assert deletes[0][1] == (10, 11)
+    assert deletes[0][1] == (10, 11, 9, 3)
     assert fake_connection.committed is True
 
 
@@ -1641,3 +1641,80 @@ def test_alta_de_tanda_anual_bloquea_la_fila_del_paciente(client, monkeypatch):
 
 
 
+
+
+
+@pytest.mark.parametrize("permiso", [1, 0, None], ids=["habilitado", "revocado", "sin-membresia"])
+@pytest.mark.parametrize("operacion", ["simple", "tanda", "anual", "editar", "borrar", "asistencia", "asistencia_legacy"])
+def test_escritura_grupal_usa_el_permiso_del_grupo(client, monkeypatch, permiso, operacion):
+    login_as(client, MockUser(user_id=22, rol="profesional"))
+    turno = {
+        "id": 5, "grupo_id": 7, "paciente_id": 9, "fecha_inicio": datetime(2026, 11, 24, 9),
+        "fecha_fin": datetime(2026, 11, 24, 9, 30), "motivo": "", "observaciones": None,
+        "es_rehabilitacion": 0,
+    }
+    grupales = "/api/turnos/grupales"
+    turno_url = f"{grupales}/5"
+    cita = {"grupo_id": 7, "paciente_id": 9, "fecha_inicio": "2026-11-24T09:00:00"}
+    linea = {"grupo_id": 7, "dias_semana": [1], "hora": "09:00", "duracion_minutos": 30, "frecuencia_semanas": 4}
+    asistencia = {"estado_asistencia": "presente"}
+    casos = {
+        "simple": ("POST", grupales, cita, [], [{"id": 7}, {"id": 9}]),
+        "tanda": ("POST", grupales, {**cita, "en_tanda": True, "dias_semana": [1], "cantidad": 2}, [], [{"id": 7}, {"id": 9}]),
+        "anual": ("POST", grupales, {**cita, "modo": "tanda_anual", "lineas": [linea]}, [], [{"id": 9}, {"id": 7, "es_rehabilitacion": 1}]),
+        "editar": ("PUT", turno_url, {"motivo": "Nuevo motivo"}, [turno], [{"id": 7}]),
+        "borrar": ("DELETE", turno_url, {}, [turno], []),
+        "asistencia": ("PATCH", f"{turno_url}/asistencia", asistencia, [turno], []),
+        "asistencia_legacy": ("PATCH", "/api/turnos/5/asistencia", asistencia, [None, turno], []),
+    }
+    metodo, ruta, datos, antes_del_permiso, despues_del_permiso = casos[operacion]
+    permiso_db = None if permiso is None else {"puede_gestionar_turnos": permiso}
+    cursor = FakeCursor(fetchone_results=[*antes_del_permiso, permiso_db, *despues_del_permiso])
+    conn = FakeConnection(cursor)
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: conn)
+
+    respuesta = client.open(ruta, method=metodo, json=datos)
+
+    sql_permiso, params = next((sql, params) for sql, params in cursor.executed if "FROM grupo_miembros" in sql)
+    assert params == (7, 22)
+    assert "FOR UPDATE" in sql_permiso.upper()
+    escrituras = [sql for sql, _ in cursor.executed if sql.lstrip().startswith(("INSERT ", "UPDATE ", "DELETE "))]
+    if permiso:
+        assert respuesta.status_code == (201 if metodo == "POST" else 200)
+        assert conn.committed and escrituras
+    else:
+        assert respuesta.status_code == 403
+        assert conn.rolled_back and not conn.committed
+        assert escrituras == []
+    assert conn.closed
+
+
+def test_profesional_rechaza_tanda_anual_de_varios_grupos_antes_de_escribir(client, monkeypatch):
+    login_as(client, MockUser(user_id=22, rol="profesional"))
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: pytest.fail("Una tanda multigrupo no debe consultar la base"))
+    linea = {"dias_semana": [1], "hora": "09:00", "duracion_minutos": 30}
+
+    respuesta = client.post("/api/turnos/grupales", json={
+        "modo": "tanda_anual", "paciente_id": 9, "fecha_inicio": "2026-11-24",
+        "lineas": [{**linea, "grupo_id": 7}, {**linea, "grupo_id": 8}],
+    })
+
+    assert respuesta.status_code == 403
+
+
+def test_baja_rechaza_al_profesional_si_perdio_permiso_tras_la_previsualizacion(client, monkeypatch):
+    login_as(client, MockUser(user_id=22, rol="profesional"))
+    turno = {"id": 5, "grupo_id": 7, "paciente_id": 9, "es_rehabilitacion": 0, "grupo_nombre": "Prueba", "paciente_nombre": "Paciente"}
+    previa = FakeConnection(FakeCursor(fetchone_results=[turno, {"puede_gestionar_turnos": 1}]))
+    cursor_baja = FakeCursor(fetchone_results=[turno, {"puede_gestionar_turnos": 0}])
+    baja = FakeConnection(cursor_baja)
+    conexiones = iter([previa, baja])
+    monkeypatch.setattr(turnos_routes, "get_connection", lambda: next(conexiones))
+
+    preview = client.get("/api/turnos/grupales/5/baja")
+    assert preview.status_code == 200
+    respuesta = client.delete("/api/turnos/grupales/5", json={"ids": preview.get_json()["ids"]})
+
+    assert respuesta.status_code == 403
+    assert not any(sql.lstrip().startswith("DELETE ") for sql, _ in cursor_baja.executed)
+    assert baja.rolled_back and not baja.committed

@@ -301,18 +301,23 @@ def api_usuarios_editar(usuario_id):
 def api_usuarios_eliminar(usuario_id):
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
-    cur.execute("SELECT id, activo FROM usuarios WHERE id=%s", (usuario_id,))
-    usuario = cur.fetchone()
-    if not usuario:
-        cur.close(); conn.close()
-        return jsonify({"error": "Usuario no encontrado"}), 404
-    if usuario["activo"] == 0:
-        cur.close(); conn.close()
-        return jsonify({"message": "Usuario ya estaba inactivo"}), 200
-    cur.execute("UPDATE usuarios SET activo=0 WHERE id=%s", (usuario_id,))
-    conn.commit()
-    cur.close(); conn.close()
-    return jsonify({"message": "Usuario marcado como inactivo ✅"})
+    try:
+        cur.execute("SELECT id, activo FROM usuarios WHERE id=%s FOR UPDATE", (usuario_id,))
+        usuario = cur.fetchone()
+        if not usuario:
+            return jsonify({"error": "Usuario no encontrado"}), 404
+        if usuario["activo"] == 0:
+            return jsonify({"message": "Usuario ya estaba inactivo"}), 200
+        cur.execute("UPDATE usuarios SET activo=0 WHERE id=%s", (usuario_id,))
+        cur.execute("UPDATE grupo_miembros SET puede_gestionar_turnos=0 WHERE usuario_id=%s", (usuario_id,))
+        conn.commit()
+        return jsonify({"message": "Usuario marcado como inactivo ✅"})
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
 
 
 @bp_usuarios.route('/api/usuarios/<int:usuario_id>/activar', methods=['PUT'])

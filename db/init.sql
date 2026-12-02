@@ -428,6 +428,7 @@ CREATE TABLE grupo_miembros (
     id INT AUTO_INCREMENT PRIMARY KEY,
     grupo_id INT NOT NULL,
     usuario_id INT NOT NULL,
+    puede_gestionar_turnos TINYINT(1) NOT NULL DEFAULT 0,
     UNIQUE KEY idx_grupo_usuario (grupo_id, usuario_id),
     FOREIGN KEY (grupo_id) REFERENCES grupos_profesionales(id) ON DELETE CASCADE,
     FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE

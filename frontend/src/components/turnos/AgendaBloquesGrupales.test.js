@@ -209,9 +209,9 @@ const TURNOS_FKT_MOCK = [
 
 const mountedWrappers = [];
 
-async function mountComponent({ modo = 'rehab', rol = 'administrativo', turnosRehab = TURNOS_REHAB_MOCK, turnosFkt = TURNOS_FKT_MOCK } = {}) {
+async function mountComponent({ modo = 'rehab', rol = 'administrativo', turnosRehab = TURNOS_REHAB_MOCK, turnosFkt = TURNOS_FKT_MOCK, grupos = GRUPOS_MOCK } = {}) {
     vi.mocked(turnosService.obtenerUsuarioActual).mockResolvedValue({ data: { id: 1, rol } });
-    vi.mocked(turnosService.listarGrupos).mockResolvedValue({ data: GRUPOS_MOCK });
+    vi.mocked(turnosService.listarGrupos).mockResolvedValue({ data: grupos });
     vi.mocked(turnosService.obtenerGrupoFkt).mockResolvedValue({ data: FKT_GRUPO_MOCK });
     vi.mocked(turnosService.listarGrupales).mockImplementation(async (params) => {
         if (params?.solo_rehabilitacion) {
@@ -665,6 +665,49 @@ describe('AgendaBloquesGrupales', () => {
                         motivo: 'Fono'
                     })
                 ]
+            })
+        );
+    });
+
+    it('permite una tanda anual con un único grupo autorizado y conserva la vista de los demás grupos', async () => {
+        vi.mocked(turnosService.buscarPacientes).mockResolvedValue({
+            data: { pacientes: [{ id: 500, nombre: 'Laura', apellido: 'Gómez', dni: '34912110' }] }
+        });
+        vi.mocked(turnosService.crearGrupal).mockResolvedValue({ data: { cantidad_creada: 104 } });
+        const grupos = [
+            ...GRUPOS_MOCK.map((grupo) => ({ ...grupo, puede_gestionar_turnos_grupales: [1, 3].includes(grupo.id) })),
+            { id: 90, nombre: 'Grupo sin permiso', es_rehabilitacion: true, puede_gestionar_turnos_grupales: false }
+        ];
+        const wrapper = await mountComponent({ rol: 'profesional', grupos });
+        expect(wrapper.text()).toContain('Grupo sin permiso');
+        await wrapper.get('[data-testid="btn-nuevo-turno"]').trigger('click');
+        await wrapper.get('[data-testid="btn-carga-tanda"]').trigger('click');
+
+        const grupoTanda = wrapper.get('[data-testid="select-grupo-tanda-profesional"]');
+        expect(grupoTanda.findAll('option').map((opcion) => opcion.element.value)).toEqual(['', '1', '3']);
+        await grupoTanda.setValue('3');
+        await wrapper.get('[data-testid="input-tanda-fecha-base"]').setValue('2026-11-24');
+        await wrapper.get('[data-testid="dia-linea-0-0"]').trigger('click');
+        await wrapper.get('[data-testid="input-linea-hora-0"]').setValue('09:00');
+        await wrapper.get('[data-testid="btn-sumar-linea"]').trigger('click');
+        await wrapper.get('[data-testid="dia-linea-1-2"]').trigger('click');
+        await wrapper.get('[data-testid="input-linea-hora-1"]').setValue('10:00');
+        expect(wrapper.find('[data-testid="select-linea-grupo-0"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="select-linea-grupo-1"]').exists()).toBe(false);
+
+        await wrapper.get('[data-testid="input-buscar-paciente"]').setValue('Gómez');
+        await wrapper.get('[data-testid="input-buscar-paciente"]').trigger('input');
+        await flushPromises();
+        await wrapper.get('ul li').trigger('click');
+        const saveBtn = wrapper.findAll('[data-testid="modal-dialog"] button').find((button) => button.text() === 'Guardar');
+        await saveBtn.trigger('click');
+        await flushPromises();
+
+        expect(turnosService.crearGrupal).toHaveBeenCalledWith(
+            expect.objectContaining({
+                modo: 'tanda_anual',
+                paciente_id: 500,
+                lineas: [expect.objectContaining({ grupo_id: 3 }), expect.objectContaining({ grupo_id: 3 })]
             })
         );
     });

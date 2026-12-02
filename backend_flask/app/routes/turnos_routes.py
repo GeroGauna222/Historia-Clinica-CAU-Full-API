@@ -15,6 +15,19 @@ bp_turnos = Blueprint("turnos", __name__)
 TZ_ARG = timezone(timedelta(hours=-3))
 ROLES_TURNOS = ("director", "profesional", "administrativo", "area")
 ROLES_TURNOS_GRUPALES = ("director", "administrativo", "area")
+
+
+def _puede_gestionar_grupo(cursor, grupo_id, bloquear=False):
+    if current_user.rol in ROLES_TURNOS_GRUPALES:
+        return True
+    if current_user.rol != "profesional":
+        return False
+    cursor.execute(
+        "SELECT puede_gestionar_turnos FROM grupo_miembros WHERE grupo_id=%s AND usuario_id=%s" + (" FOR UPDATE" if bloquear else ""),
+        (grupo_id, current_user.id),
+    )
+    row = cursor.fetchone()
+    return bool(row and row.get("puede_gestionar_turnos"))
 GROUP_SLOT_MINUTES = 30
 WEEKDAY_NAME_TO_INDEX = {
     "lunes": 0,
@@ -1044,6 +1057,10 @@ def turnos_profesional_completo():
         """
         )
         grupales = cursor.fetchall()
+        capacidades = {
+            grupo_id: _puede_gestionar_grupo(cursor, grupo_id)
+            for grupo_id in {row.get("grupo_id") for row in grupales}
+        }
 
         cursor.close()
         conn.close()
@@ -1058,6 +1075,8 @@ def turnos_profesional_completo():
             eventos.append(t)
 
         for g in grupales:
+            g["editable"] = capacidades.get(g["grupo_id"], False)
+            g["puede_gestionar_turnos_grupales"] = g["editable"]
             g["start"] = _to_iso_arg(g["start"])
             g["end"] = _to_iso_arg(g["end"])
             g["creado_en"] = _to_iso_arg(g["creado_en"])
@@ -1139,6 +1158,10 @@ def turnos_profesional_completo():
         (target_user_id,),
     )
     grupales_proyectados = cursor.fetchall()
+    capacidades = {
+        grupo_id: _puede_gestionar_grupo(cursor, grupo_id)
+        for grupo_id in {row["grupo_id"] for row in grupales_proyectados}
+    }
 
     cursor.close()
     conn.close()
@@ -1153,6 +1176,8 @@ def turnos_profesional_completo():
         eventos.append(t)
 
     for g in grupales_proyectados:
+        g["editable"] = capacidades.get(g["grupo_id"], False)
+        g["puede_gestionar_turnos_grupales"] = g["editable"]
         g["start"] = _to_iso_arg(g["start"])
         g["end"] = _to_iso_arg(g["end"])
         g["creado_en"] = _to_iso_arg(g["creado_en"])
@@ -1283,10 +1308,13 @@ def listar_turnos_grupales():
 
     rows = cursor.fetchall()
     anotar_estado_atencion(rows, grupal=True)
+    capacidades = {
+        grupo_id: _puede_gestionar_grupo(cursor, grupo_id)
+        for grupo_id in {row["grupo_id"] for row in rows}
+    }
     cursor.close()
     conn.close()
 
-    puede_editar = current_user.rol in ROLES_TURNOS_GRUPALES
     payload = []
     for row in rows:
         payload.append(
@@ -1312,7 +1340,8 @@ def listar_turnos_grupales():
                 "creado_por_nombre": row["creado_por_nombre"],
                 "creado_en": _to_iso_arg(row["creado_en"]),
                 "tipo": "grupal",
-                "editable": puede_editar,
+                "editable": capacidades.get(row["grupo_id"], current_user.rol in ROLES_TURNOS_GRUPALES),
+                "puede_gestionar_turnos_grupales": capacidades.get(row["grupo_id"], current_user.rol in ROLES_TURNOS_GRUPALES),
             }
         )
     return jsonify(payload)
@@ -1358,12 +1387,20 @@ def _crear_tanda_anual(data):
             "observaciones": linea.get("observaciones"),
         })
 
+    grupos_objetivo = {item["grupo_id"] for item in preparadas}
+    if current_user.rol == "profesional" and len(grupos_objetivo) != 1:
+        return jsonify({"error": "Un profesional debe crear la tanda anual para un solo grupo"}), 403
+
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
         iniciar = getattr(conn, "start_transaction", None)
         if iniciar:
             iniciar()
+        if current_user.rol == "profesional":
+            if not _puede_gestionar_grupo(cursor, next(iter(grupos_objetivo)), bloquear=True):
+                conn.rollback()
+                return jsonify({"error": "No autorizado para gestionar turnos grupales en este grupo"}), 403
         cursor.execute("SELECT id FROM pacientes WHERE id = %s FOR UPDATE", (paciente_id,))
         if not cursor.fetchone():
             return jsonify({"error": "Paciente no encontrado"}), 404
@@ -1477,7 +1514,7 @@ def _crear_tanda_anual(data):
 
 @bp_turnos.route("/api/turnos/grupales", methods=["POST"])
 @login_required
-@requiere_rol(*ROLES_TURNOS_GRUPALES)
+@requiere_rol(*ROLES_TURNOS)
 def crear_turno_grupal():
     data = request.get_json(silent=True) or {}
     modo = str(data.get("modo", "simple")).strip().lower()
@@ -1527,6 +1564,12 @@ def crear_turno_grupal():
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
+        iniciar = getattr(conn, "start_transaction", None)
+        if iniciar and current_user.rol == "profesional":
+            iniciar()
+        if current_user.rol == "profesional" and not _puede_gestionar_grupo(cursor, grupo_id, bloquear=True):
+            conn.rollback()
+            return jsonify({"error": "No autorizado para gestionar turnos grupales en este grupo"}), 403
         cursor.execute("SELECT id FROM grupos_profesionales WHERE id = %s", (grupo_id,))
         if not cursor.fetchone():
             return jsonify({"error": "Grupo no encontrado"}), 404
@@ -1591,17 +1634,22 @@ def crear_turno_grupal():
 
 @bp_turnos.route("/api/turnos/grupales/<int:turno_grupal_id>", methods=["PUT"])
 @login_required
-@requiere_rol(*ROLES_TURNOS_GRUPALES)
+@requiere_rol(*ROLES_TURNOS)
 def editar_turno_grupal(turno_grupal_id):
     data = request.get_json(silent=True) or {}
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
+        if current_user.rol == "profesional":
+            iniciar = getattr(conn, "start_transaction", None)
+            if iniciar:
+                iniciar()
         cursor.execute(
             """
             SELECT id, grupo_id, paciente_id, fecha_inicio, fecha_fin, motivo, observaciones
             FROM turnos_grupales
             WHERE id = %s
+            FOR UPDATE
         """,
             (turno_grupal_id,),
         )
@@ -1609,8 +1657,20 @@ def editar_turno_grupal(turno_grupal_id):
         if not actual:
             return jsonify({"error": "Turno grupal no encontrado"}), 404
 
-        grupo_id = data.get("grupo_id", actual["grupo_id"])
-        paciente_id = data.get("paciente_id", actual["paciente_id"])
+        if current_user.rol == "profesional":
+            if not _puede_gestionar_grupo(cursor, actual["grupo_id"], bloquear=True):
+                conn.rollback()
+                return jsonify({"error": "No autorizado para gestionar turnos grupales en este grupo"}), 403
+
+        try:
+            requested_group = int(data["grupo_id"]) if "grupo_id" in data else actual["grupo_id"]
+            requested_patient = int(data["paciente_id"]) if "paciente_id" in data else actual["paciente_id"]
+        except (TypeError, ValueError):
+            return jsonify({"error": "grupo_id y paciente_id deben ser enteros"}), 400
+        if current_user.rol == "profesional" and (requested_group != actual["grupo_id"] or requested_patient != actual["paciente_id"]):
+            return jsonify({"error": "No se puede cambiar el grupo ni el paciente del turno"}), 400
+        grupo_id = actual["grupo_id"] if current_user.rol == "profesional" else requested_group
+        paciente_id = actual["paciente_id"] if current_user.rol == "profesional" else requested_patient
         fecha_inicio = data.get("fecha_inicio") or actual["fecha_inicio"].strftime("%Y-%m-%dT%H:%M:%S")
         fecha_fin = data.get("fecha_fin") or actual["fecha_fin"].strftime("%Y-%m-%dT%H:%M:%S")
         motivo = data.get("motivo", actual["motivo"])
@@ -1648,9 +1708,9 @@ def editar_turno_grupal(turno_grupal_id):
         conn.close()
 
 
-def _fila_para_baja(cursor, turno_grupal_id):
+def _fila_para_baja(cursor, turno_grupal_id, bloquear=False):
     cursor.execute(
-        """
+        f"""
         SELECT
             tg.id,
             tg.grupo_id,
@@ -1663,6 +1723,7 @@ def _fila_para_baja(cursor, turno_grupal_id):
         JOIN grupos_profesionales gp ON gp.id = tg.grupo_id
         JOIN pacientes p ON p.id = tg.paciente_id
         WHERE tg.id = %s
+        {"FOR UPDATE" if bloquear else ""}
         """,
         (turno_grupal_id,),
     )
@@ -1671,7 +1732,7 @@ def _fila_para_baja(cursor, turno_grupal_id):
 
 @bp_turnos.route("/api/turnos/grupales/<int:turno_grupal_id>/baja", methods=["GET"])
 @login_required
-@requiere_rol(*ROLES_TURNOS_GRUPALES)
+@requiere_rol(*ROLES_TURNOS)
 def previsualizar_baja_turno_grupal(turno_grupal_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
@@ -1679,6 +1740,8 @@ def previsualizar_baja_turno_grupal(turno_grupal_id):
         fila = _fila_para_baja(cursor, turno_grupal_id)
         if not fila:
             return jsonify({"error": "Turno grupal no encontrado"}), 404
+        if not _puede_gestionar_grupo(cursor, fila["grupo_id"]):
+            return jsonify({"error": "No autorizado para gestionar turnos grupales en este grupo"}), 403
         if fila["es_rehabilitacion"]:
             cursor.execute(
                 """
@@ -1712,14 +1775,20 @@ def previsualizar_baja_turno_grupal(turno_grupal_id):
 
 @bp_turnos.route("/api/turnos/grupales/<int:turno_grupal_id>", methods=["DELETE"])
 @login_required
-@requiere_rol(*ROLES_TURNOS_GRUPALES)
+@requiere_rol(*ROLES_TURNOS)
 def eliminar_turno_grupal(turno_grupal_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        fila = _fila_para_baja(cursor, turno_grupal_id)
+        iniciar = getattr(conn, "start_transaction", None)
+        if iniciar and current_user.rol == "profesional":
+            iniciar()
+        fila = _fila_para_baja(cursor, turno_grupal_id, bloquear=True)
         if not fila:
             return jsonify({"error": "Turno grupal no encontrado"}), 404
+        if not _puede_gestionar_grupo(cursor, fila["grupo_id"], bloquear=True):
+            conn.rollback()
+            return jsonify({"error": "No autorizado para gestionar turnos grupales en este grupo"}), 403
         if fila["es_rehabilitacion"]:
             cursor.execute(
                 """
@@ -1727,6 +1796,7 @@ def eliminar_turno_grupal(turno_grupal_id):
                 FROM turnos_grupales
                 WHERE paciente_id = %s AND grupo_id = %s
                 ORDER BY fecha_inicio, id
+                FOR UPDATE
                 """,
                 (fila["paciente_id"], fila["grupo_id"]),
             )
@@ -1746,7 +1816,10 @@ def eliminar_turno_grupal(turno_grupal_id):
             if turno_grupal_id not in borrar:
                 return jsonify({"error": "Turno grupal no encontrado"}), 404
             marcas = ", ".join(["%s"] * len(borrar))
-            cursor.execute(f"DELETE FROM turnos_grupales WHERE id IN ({marcas})", tuple(borrar))
+            cursor.execute(
+                f"DELETE FROM turnos_grupales WHERE id IN ({marcas}) AND paciente_id=%s AND grupo_id=%s",
+                tuple(borrar) + (fila["paciente_id"], fila["grupo_id"]),
+            )
             cantidad = cursor.rowcount if cursor.rowcount is not None and cursor.rowcount >= 0 else 0
         else:
             cursor.execute("DELETE FROM turnos_grupales WHERE id=%s", (turno_grupal_id,))
@@ -1811,13 +1884,21 @@ def api_actualizar_ausencia_turno(id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
+        if current_user.rol == "profesional":
+            iniciar = getattr(conn, "start_transaction", None)
+            if iniciar:
+                iniciar()
         cursor.execute("SELECT usuario_id FROM turnos WHERE id = %s", (id,))
         turno = cursor.fetchone()
         if not turno:
-            cursor.execute("SELECT id FROM turnos_grupales WHERE id = %s", (id,))
+            cursor.execute("SELECT id, grupo_id FROM turnos_grupales WHERE id = %s FOR UPDATE", (id,))
             turno_grupal = cursor.fetchone()
             if not turno_grupal:
                 return jsonify({"error": "Turno no encontrado"}), 404
+
+            if not _puede_gestionar_grupo(cursor, turno_grupal.get("grupo_id"), bloquear=True):
+                conn.rollback()
+                return jsonify({"error": "No autorizado para gestionar turnos grupales en este grupo"}), 403
 
             cursor.execute(
                 "UPDATE turnos_grupales SET ausencia = %s, estado_asistencia = %s WHERE id = %s",
@@ -1832,6 +1913,8 @@ def api_actualizar_ausencia_turno(id):
                 "ausencia": ausencia
             })
 
+        if current_user.rol not in ROLES_TURNOS:
+            return jsonify({"error": "No autorizado"}), 403
         if current_user.rol == "profesional" and turno["usuario_id"] != current_user.id:
             return jsonify({"error": "No autorizado"}), 403
 
@@ -1858,7 +1941,7 @@ def api_actualizar_ausencia_turno(id):
 @bp_turnos.route("/api/turnos/grupales/<int:turno_grupal_id>/ausencia", methods=["PATCH"])
 @bp_turnos.route("/api/turnos/grupales/<int:turno_grupal_id>/asistencia", methods=["PATCH"])
 @login_required
-@requiere_rol(*ROLES_TURNOS_GRUPALES)
+@requiere_rol(*ROLES_TURNOS)
 def api_actualizar_ausencia_turno_grupal(turno_grupal_id):
     data = request.get_json(silent=True) or {}
     estado_asistencia, ausencia, error_msg = _resolver_asistencia(data)
@@ -1868,9 +1951,20 @@ def api_actualizar_ausencia_turno_grupal(turno_grupal_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        cursor.execute("SELECT id FROM turnos_grupales WHERE id = %s", (turno_grupal_id,))
-        if not cursor.fetchone():
+        if current_user.rol == "profesional":
+            iniciar = getattr(conn, "start_transaction", None)
+            if iniciar:
+                iniciar()
+        cursor.execute("SELECT id, grupo_id FROM turnos_grupales WHERE id = %s FOR UPDATE", (turno_grupal_id,))
+        turno = cursor.fetchone()
+        if not turno:
             return jsonify({"error": "Turno grupal no encontrado"}), 404
+
+        # Resolve the stored group before authorization; membership is checked in the write transaction.
+        grupo_id = turno.get("grupo_id")
+        if not _puede_gestionar_grupo(cursor, grupo_id, bloquear=True):
+            conn.rollback()
+            return jsonify({"error": "No autorizado para gestionar turnos grupales en este grupo"}), 403
 
         cursor.execute(
             "UPDATE turnos_grupales SET ausencia = %s, estado_asistencia = %s WHERE id = %s",
@@ -2169,11 +2263,17 @@ def api_turnos_presentes_hoy():
             )
         turnos = cursor.fetchall()
         anotar_estado_atencion(turnos, quitar_tiempos=True)
+        capacidades = {
+            grupo_id: _puede_gestionar_grupo(cursor, grupo_id)
+            for grupo_id in {row.get("grupo_id") for row in turnos if row.get("es_grupal")}
+        }
         for t in turnos:
             t["start"] = _to_iso_arg(t["fecha_inicio"])
             t["end"] = _to_iso_arg(t["fecha_fin"])
             t["turnoId"] = t["id"]
             if t.get("es_grupal"):
+                t["editable"] = capacidades.get(t.get("grupo_id"), False)
+                t["puede_gestionar_turnos_grupales"] = t["editable"]
                 t["id"] = f"grupal-{t['id']}"
                 t["es_sobreturno"] = False
             else:
@@ -2276,6 +2376,7 @@ def api_historial_turnos_paciente(paciente_id):
             """
             SELECT
                 tg.id,
+                tg.grupo_id,
                 'grupal' AS tipo,
                 tg.fecha_inicio AS start,
                 tg.fecha_fin AS end,
@@ -2294,6 +2395,10 @@ def api_historial_turnos_paciente(paciente_id):
             (paciente_id,),
         )
         grupales = cursor.fetchall()
+        capacidades = {
+            grupo_id: _puede_gestionar_grupo(cursor, grupo_id)
+            for grupo_id in {row.get("grupo_id") for row in grupales}
+        }
 
         todos = []
         for t in individuales:
@@ -2318,6 +2423,8 @@ def api_historial_turnos_paciente(paciente_id):
                 "id": f"grupal-{g['id']}",
                 "turnoId": g["id"],
                 "tipo": "grupal",
+                "grupo_id": g.get("grupo_id"),
+                "editable": capacidades.get(g.get("grupo_id"), current_user.rol in ROLES_TURNOS_GRUPALES),
                 "start": _to_iso_arg(g["start"]),
                 "end": _to_iso_arg(g["end"]),
                 "description": g["description"],

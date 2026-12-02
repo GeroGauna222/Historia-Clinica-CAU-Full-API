@@ -176,3 +176,31 @@ def test_listado_usuarios_incluye_consultorio_en_el_select(client, monkeypatch):
         assert response.status_code == 200
         assert response.get_json()[0]["consultorio"] == "3"
         assert "consultorio" in cursor.executed[0][0]
+
+
+def test_desactivar_usuario_revoca_permisos_y_preserva_membresias(client, monkeypatch):
+    login_as(client, MockUser(user_id=1, rol="director"))
+    cursor = FakeCursor(fetchone_results=[{"id": 8, "activo": 1}])
+    connection = FakeConnection(cursor)
+    monkeypatch.setattr(usuarios_routes, "get_connection", lambda: connection)
+
+    response = client.delete("/api/usuarios/8")
+
+    assert response.status_code == 200
+    assert any("FOR UPDATE" in query for query, _ in cursor.executed)
+    assert any("UPDATE grupo_miembros SET puede_gestionar_turnos=0" in query for query, _ in cursor.executed)
+    assert not any(query.strip().upper().startswith("DELETE") for query, _ in cursor.executed)
+    assert connection.committed is True
+
+
+def test_reactivar_usuario_no_restablece_permisos_de_turnos(client, monkeypatch):
+    login_as(client, MockUser(user_id=1, rol="director"))
+    cursor = FakeCursor(fetchone_results=[{"id": 8, "activo": 0}])
+    connection = FakeConnection(cursor)
+    monkeypatch.setattr(usuarios_routes, "get_connection", lambda: connection)
+
+    response = client.put("/api/usuarios/8/activar")
+
+    assert response.status_code == 200
+    assert not any("UPDATE grupo_miembros" in query for query, _ in cursor.executed)
+    assert connection.committed is True

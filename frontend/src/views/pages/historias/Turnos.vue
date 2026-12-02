@@ -298,6 +298,7 @@ const calendarOptions = useAgendaCalendar({
             turnoId: e.extendedProps.turnoId || e.id,
             tipo,
             editable: Boolean(e.extendedProps.editable),
+            gestionaGrupo: Boolean(e.extendedProps.gestionaGrupo),
             paciente: e.extendedProps.paciente,
             dni: e.extendedProps.dni,
             cobertura: e.extendedProps.cobertura,
@@ -438,6 +439,7 @@ function adaptarEventoTurno(t) {
             creadoPorNombre: t.creado_por_nombre,
             creadoEn: t.creado_en,
             editable: Boolean(t.editable) && !esGrupal,
+            gestionaGrupo: esGrupal && Boolean(t.editable),
             grupoId: t.grupo_id,
             grupoNombre: t.grupo_nombre
         }
@@ -965,7 +967,7 @@ onUnmounted(() => {
                         </div>
                         <div class="mt-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-700 space-y-2">
                             <span class="font-semibold text-slate-500 text-xs block"><i class="pi pi-check-square mr-1 text-[#0891B2]"></i>Asistencia del Paciente:</span>
-                            <div class="flex flex-wrap gap-2 pt-1">
+                            <div v-if="turnoSeleccionado.tipo !== 'grupal' || turnoSeleccionado.gestionaGrupo" class="flex flex-wrap gap-2 pt-1">
                                 <Button
                                     label="Programado"
                                     icon="pi pi-calendar"

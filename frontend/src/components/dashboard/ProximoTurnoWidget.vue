@@ -337,7 +337,7 @@ const iconoWidget = computed(() => {
                         <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-surface">
                             <div class="flex items-center gap-2">
                                 <Button
-                                    v-if="!esAdmin"
+                                    v-if="!esAdmin && (!proximoEvento.es_grupal || proximoEvento.editable)"
                                     label="Marcar Presente"
                                     icon="pi pi-check"
                                     severity="success"
@@ -347,7 +347,7 @@ const iconoWidget = computed(() => {
                                 />
                                 <Button label="Ver Historia" icon="pi pi-folder-open" severity="info" outlined rounded :disabled="!proximoEvento.paciente_id" @click="emit('verHistoria', proximoEvento)" />
                             </div>
-                            <div v-if="!esAdmin" class="flex items-center gap-1">
+                            <div v-if="!esAdmin && (!proximoEvento.es_grupal || proximoEvento.editable)" class="flex items-center gap-1">
                                 <Button
                                     label="Con aviso"
                                     size="small"
