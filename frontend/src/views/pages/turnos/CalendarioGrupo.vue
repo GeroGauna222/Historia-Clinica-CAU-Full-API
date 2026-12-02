@@ -50,9 +50,9 @@ async function fetchAusenciasConteo(pacienteId) {
 
 async function guardarAsistenciaTurno(estado) {
     if (!turnoSeleccionado.value) return;
+    const esGrupal = turnoSeleccionado.value.tipo === 'turno_grupal';
     guardandoAusencia.value = true;
     try {
-        const esGrupal = turnoSeleccionado.value.tipo === 'turno_grupal';
         const url = esGrupal ? `/turnos/grupales/${turnoSeleccionado.value.turnoId}/asistencia` : `/turnos/${turnoSeleccionado.value.turnoId}/asistencia`;
 
         await api.patch(url, { estado_asistencia: estado }, { withCredentials: true });
@@ -69,8 +69,12 @@ async function guardarAsistenciaTurno(estado) {
         }
         toast.add({ severity: 'success', summary: 'Estado de asistencia', detail: 'Se actualizó el estado de asistencia correctamente.', life: 3000 });
     } catch (e) {
-        console.error(e);
-        toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo actualizar el estado de asistencia.', life: 3500 });
+        if (esGrupal) {
+            await informarErrorGrupal(e);
+        } else {
+            console.error(e);
+            toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo actualizar el estado de asistencia.', life: 3500 });
+        }
     } finally {
         guardandoAusencia.value = false;
     }
@@ -121,7 +125,7 @@ const guardandoEdicion = ref(false);
 const eliminando = ref(false);
 const preparandoBaja = ref(false);
 
-const puedeEditarGrupal = () => ['director', 'administrativo', 'area'].includes((rolUsuario.value || '').toLowerCase().trim());
+const puedeEditarGrupal = () => ['director', 'administrativo', 'area'].includes((rolUsuario.value || '').toLowerCase().trim()) || Boolean(grupo.value?.puede_gestionar_turnos_grupales);
 
 function pad(n) {
     return String(n).padStart(2, '0');
@@ -361,8 +365,18 @@ function toggleDiaTanda(day) {
     }
 }
 
+async function informarErrorGrupal(error) {
+    toast.add({ severity: 'error', summary: 'Error', detail: error?.response?.data?.error || 'No se pudo completar la operación.', life: 4000 });
+    if (error?.response?.status !== 403) return;
+    modalNuevoVisible.value = false;
+    modalEditarVisible.value = false;
+    mostrarModal.value = false;
+    confirmacionBaja.value = null;
+    await Promise.allSettled([cargarTurnosGrupo()]);
+}
+
 async function crearTurnoGrupal() {
-    if (!nuevoTurno.paciente) return;
+    if (!nuevoTurno.paciente || !puedeEditarGrupal()) return;
     const esTanda = nuevoTurno.modo_creacion === 'tanda';
     const fechaInicioRef = esTanda ? `${nuevoTurno.fecha_base}T${nuevoTurno.hora_tanda}:00` : nuevoTurno.fecha;
     const fechaFin = sumarMinutosISO(fechaInicioRef, nuevoTurno.duracion_minutos);
@@ -410,6 +424,8 @@ async function crearTurnoGrupal() {
         }
         modalNuevoVisible.value = false;
         await cargarTurnosGrupo();
+    } catch (e) {
+        await informarErrorGrupal(e);
     } finally {
         guardandoNuevo.value = false;
     }
@@ -441,6 +457,8 @@ async function guardarEdicionGrupal() {
         modalEditarVisible.value = false;
         mostrarModal.value = false;
         await cargarTurnosGrupo();
+    } catch (e) {
+        await informarErrorGrupal(e);
     } finally {
         guardandoEdicion.value = false;
     }
@@ -455,6 +473,8 @@ async function borrarTurnoGrupal(id, data) {
         confirmacionBaja.value = null;
         mostrarModal.value = false;
         await cargarTurnosGrupo();
+    } catch (e) {
+        await informarErrorGrupal(e);
     } finally {
         eliminando.value = false;
     }
@@ -478,6 +498,8 @@ async function eliminarTurnoGrupal() {
             paciente: res.data.paciente_nombre,
             grupo: res.data.grupo_nombre
         };
+    } catch (e) {
+        await informarErrorGrupal(e);
     } finally {
         preparandoBaja.value = false;
     }
@@ -683,7 +705,7 @@ onMounted(async () => {
                     </div>
                     <div class="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-700 space-y-2">
                         <span class="font-semibold text-slate-500 text-xs block"><i class="pi pi-check-square mr-1 text-[#0891B2]"></i>Asistencia del Paciente:</span>
-                        <div class="flex flex-wrap gap-2 pt-1">
+                        <div v-if="turnoSeleccionado.tipo !== 'turno_grupal' || turnoSeleccionado.editable" class="flex flex-wrap gap-2 pt-1">
                             <Button
                                 label="Programado"
                                 icon="pi pi-calendar"

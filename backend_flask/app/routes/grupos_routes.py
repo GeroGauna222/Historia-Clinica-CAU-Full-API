@@ -42,6 +42,19 @@ def _to_bool(value):
         return value.strip().lower() in {"1", "true", "si", "sí", "yes", "on"}
     return False
 
+
+def _capacidad_grupal(cursor, grupo_id):
+    if current_user.rol in {"director", "administrativo", "area"}:
+        return True
+    if current_user.rol != "profesional":
+        return False
+    cursor.execute(
+        "SELECT puede_gestionar_turnos FROM grupo_miembros WHERE grupo_id=%s AND usuario_id=%s",
+        (grupo_id, current_user.id),
+    )
+    membership = cursor.fetchone()
+    return bool(membership and membership.get("puede_gestionar_turnos"))
+
 # =====================================================
 # 📋 Obtener todos los grupos
 # =====================================================
@@ -54,15 +67,24 @@ def obtener_grupos():
         cursor.execute("SELECT id, nombre, descripcion, color, es_rehabilitacion, consultorio, mostrar_en_pantalla FROM grupos_profesionales ORDER BY nombre ASC")
         grupos = cursor.fetchall()
 
+        permisos = set()
+        if current_user.rol == "profesional":
+            cursor.execute("SELECT grupo_id FROM grupo_miembros WHERE usuario_id=%s AND puede_gestionar_turnos=1", (current_user.id,))
+            permisos = {row["grupo_id"] for row in cursor.fetchall()}
+
         for g in grupos:
             g["mostrar_en_pantalla"] = bool(g.get("mostrar_en_pantalla"))
+            g["puede_gestionar_turnos_grupales"] = current_user.rol in {"director", "administrativo", "area"} or g["id"] in permisos
             cursor.execute("""
-                SELECT u.id, u.nombre, u.rol
+                SELECT u.id, u.nombre, u.rol, gm.puede_gestionar_turnos
                 FROM grupo_miembros gm
                 JOIN usuarios u ON gm.usuario_id = u.id
                 WHERE gm.grupo_id = %s
             """, (g["id"],))
             g["miembros"] = cursor.fetchall()
+            if current_user.rol != "director":
+                for member in g["miembros"]:
+                    member.pop("puede_gestionar_turnos", None)
             
         return jsonify(grupos)
     except Exception as e:
@@ -112,15 +134,17 @@ def _responder_grupo_fijo(codigo):
                 "consultorio": None,
                 "mostrar_en_pantalla": False,
                 "miembros": [],
+                "puede_gestionar_turnos_grupales": _capacidad_grupal(cursor, cursor.lastrowid),
             }
             return jsonify(grupo), 200
 
         grupo["es_rehabilitacion"] = bool(grupo.get("es_rehabilitacion"))
         grupo["mostrar_en_pantalla"] = bool(grupo.get("mostrar_en_pantalla"))
+        grupo["puede_gestionar_turnos_grupales"] = _capacidad_grupal(cursor, grupo["id"])
 
         cursor.execute(
             """
-            SELECT u.id, u.nombre, u.rol
+            SELECT u.id, u.nombre, u.rol, gm.puede_gestionar_turnos
             FROM grupo_miembros gm
             JOIN usuarios u ON gm.usuario_id = u.id
             WHERE gm.grupo_id = %s
@@ -128,6 +152,9 @@ def _responder_grupo_fijo(codigo):
             (grupo["id"],),
         )
         grupo["miembros"] = cursor.fetchall()
+        if current_user.rol != "director":
+            for member in grupo["miembros"]:
+                member.pop("puede_gestionar_turnos", None)
         return jsonify(grupo), 200
     except Exception as e:
         conn.rollback()
@@ -163,14 +190,17 @@ def obtener_grupo(grupo_id):
         if not grupo:
             return jsonify({"error": "Grupo no encontrado"}), 404
         grupo["mostrar_en_pantalla"] = bool(grupo.get("mostrar_en_pantalla"))
-
+        grupo["puede_gestionar_turnos_grupales"] = _capacidad_grupal(cursor, grupo_id)
         cursor.execute("""
-            SELECT u.id, u.nombre, u.rol
+            SELECT u.id, u.nombre, u.rol, gm.puede_gestionar_turnos
             FROM grupo_miembros gm
             JOIN usuarios u ON gm.usuario_id = u.id
             WHERE gm.grupo_id = %s
         """, (grupo_id,))
         grupo["miembros"] = cursor.fetchall()
+        if current_user.rol != "director":
+            for member in grupo["miembros"]:
+                member.pop("puede_gestionar_turnos", None)
 
         return jsonify(grupo)
     finally:
@@ -278,8 +308,14 @@ def editar_grupo(grupo_id):
             )
 
         if miembros_raw is not None:
-            cursor.execute("DELETE FROM grupo_miembros WHERE grupo_id=%s", (grupo_id,))
             ids_limpios = extraer_ids_limpios(miembros_raw)
+            ids_limpios = list(dict.fromkeys(ids_limpios))
+            cursor.execute("SELECT usuario_id FROM grupo_miembros WHERE grupo_id=%s", (grupo_id,))
+            existentes = {row[0] for row in cursor.fetchall()}
+            remover = existentes - set(ids_limpios)
+            if remover:
+                placeholders = ",".join(["%s"] * len(remover))
+                cursor.execute(f"DELETE FROM grupo_miembros WHERE grupo_id=%s AND usuario_id IN ({placeholders})", (grupo_id, *remover))
             
             if ids_limpios:
                 # 🔓 SIN RESTRICCIONES DE ROL
@@ -287,7 +323,7 @@ def editar_grupo(grupo_id):
                 cursor.execute(f"SELECT id FROM usuarios WHERE id IN ({ids_str})")
                 usuarios_db = cursor.fetchall()
                 
-                values = [(grupo_id, u[0]) for u in usuarios_db]
+                values = [(grupo_id, u[0]) for u in usuarios_db if u[0] not in existentes]
                 if values:
                     cursor.executemany("INSERT INTO grupo_miembros (grupo_id, usuario_id) VALUES (%s, %s)", values)
 
@@ -373,18 +409,50 @@ def quitar_miembro(grupo_id, usuario_id):
     finally:
         cursor.close(); conn.close()
 
+
+@bp_grupos.route("/api/grupos/<int:grupo_id>/miembros/<int:usuario_id>", methods=["PATCH"])
+@login_required
+@requiere_rol("director")
+def actualizar_permiso_miembro(grupo_id, usuario_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("puede_gestionar_turnos"), bool):
+        return jsonify({"error": "puede_gestionar_turnos debe ser booleano"}), 400
+    habilitar = data["puede_gestionar_turnos"]
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT id, rol, activo FROM usuarios WHERE id=%s FOR UPDATE", (usuario_id,))
+        usuario = cursor.fetchone()
+        cursor.execute("SELECT id, puede_gestionar_turnos FROM grupo_miembros WHERE grupo_id=%s AND usuario_id=%s FOR UPDATE", (grupo_id, usuario_id))
+        membresia = cursor.fetchone()
+        if not membresia:
+            return jsonify({"error": "Membresía no encontrada"}), 404
+        if habilitar and (not usuario or usuario["rol"] != "profesional" or not usuario["activo"]):
+            return jsonify({"error": "Solo se puede habilitar a un profesional activo"}), 400
+        cursor.execute("UPDATE grupo_miembros SET puede_gestionar_turnos=%s WHERE id=%s", (habilitar, membresia["id"]))
+        conn.commit()
+        return jsonify({"puede_gestionar_turnos": habilitar})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"error": str(e)}), 500
+    finally:
+        cursor.close(); conn.close()
+
 @bp_grupos.route("/api/grupos/<int:grupo_id>/miembros", methods=["GET"])
 @login_required
 def obtener_miembros(grupo_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     cursor.execute("""
-        SELECT u.id, u.nombre, u.rol
+        SELECT u.id, u.nombre, u.rol, gm.puede_gestionar_turnos
         FROM grupo_miembros gm
         JOIN usuarios u ON gm.usuario_id = u.id
         WHERE gm.grupo_id = %s
     """, (grupo_id,))
     miembros = cursor.fetchall()
+    if current_user.rol != "director":
+        for member in miembros:
+            member.pop("puede_gestionar_turnos", None)
     cursor.close(); conn.close()
     return jsonify(miembros)
 

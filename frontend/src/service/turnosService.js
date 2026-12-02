@@ -2,6 +2,9 @@
 import api from '@/api/axios';
 
 export default {
+    actualizarPermisoTurnosGrupales(grupoId, usuarioId, puedeGestionar) {
+        return api.patch(`/grupos/${grupoId}/miembros/${usuarioId}`, { puede_gestionar_turnos: puedeGestionar }, { withCredentials: true });
+    },
     listar() {
         return api.get('/turnos', { withCredentials: true });
     },

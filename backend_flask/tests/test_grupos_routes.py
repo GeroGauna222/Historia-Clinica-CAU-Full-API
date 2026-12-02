@@ -184,3 +184,68 @@ def test_obtener_grupo_incluye_consultorio_y_visibilidad(client, monkeypatch):
     assert payload["consultorio"] == "Gimnasio"
     assert payload["mostrar_en_pantalla"] is True
     assert "consultorio" in cursor.executed[0][0] and "mostrar_en_pantalla" in cursor.executed[0][0]
+
+
+def test_director_habilita_permiso_en_membresia_activa_profesional(client, monkeypatch):
+    login_as(client, MockUser(user_id=1, rol="director"))
+    cursor = FakeCursor(fetchone_results=[
+        {"id": 8, "rol": "profesional", "activo": 1},
+        {"id": 12, "puede_gestionar_turnos": 0},
+    ])
+    connection = FakeConnection(cursor)
+    monkeypatch.setattr(grupos_routes, "get_connection", lambda: connection)
+
+    response = client.patch("/api/grupos/3/miembros/8", json={"puede_gestionar_turnos": True})
+
+    assert response.status_code == 200
+    assert response.get_json() == {"puede_gestionar_turnos": True}
+    assert any("FOR UPDATE" in query for query, _ in cursor.executed)
+    assert any("UPDATE grupo_miembros SET puede_gestionar_turnos" in query for query, _ in cursor.executed)
+    assert connection.committed is True
+
+
+def test_permiso_de_turnos_rechaza_enable_para_cuenta_inactiva(client, monkeypatch):
+    login_as(client, MockUser(user_id=1, rol="director"))
+    cursor = FakeCursor(fetchone_results=[
+        {"id": 8, "rol": "profesional", "activo": 0},
+        {"id": 12, "puede_gestionar_turnos": 0},
+    ])
+    connection = FakeConnection(cursor)
+    monkeypatch.setattr(grupos_routes, "get_connection", lambda: connection)
+
+    response = client.patch("/api/grupos/3/miembros/8", json={"puede_gestionar_turnos": True})
+
+    assert response.status_code == 400
+    assert not any("UPDATE grupo_miembros" in query for query, _ in cursor.executed)
+    assert connection.committed is False
+
+
+def test_permiso_de_turnos_rechaza_valores_no_booleanos(client, monkeypatch):
+    login_as(client, MockUser(user_id=1, rol="director"))
+    response = client.patch("/api/grupos/3/miembros/8", json={"puede_gestionar_turnos": 1})
+    assert response.status_code == 400
+
+
+def test_detalle_de_grupo_devuelve_permiso_efectivo_del_profesional(client, monkeypatch):
+    login_as(client, MockUser(user_id=22, rol="profesional"))
+    grupos = [
+        FakeConnection(FakeCursor(fetchone_results=[
+            {"id": 7, "nombre": "Grupo habilitado"},
+            {"puede_gestionar_turnos": 1},
+        ], fetchall_results=[[{"id": 22, "puede_gestionar_turnos": 1}]])),
+        FakeConnection(FakeCursor(fetchone_results=[
+            {"id": 8, "nombre": "Grupo sin permiso"},
+            None,
+        ])),
+    ]
+    conexiones = iter(grupos)
+    monkeypatch.setattr(grupos_routes, "get_connection", lambda: next(conexiones))
+
+    habilitado = client.get("/api/grupos/7")
+    sin_permiso = client.get("/api/grupos/8")
+
+    assert habilitado.status_code == sin_permiso.status_code == 200
+    assert habilitado.get_json()["puede_gestionar_turnos_grupales"] is True
+    assert sin_permiso.get_json()["puede_gestionar_turnos_grupales"] is False
+    assert "puede_gestionar_turnos" not in habilitado.get_json()["miembros"][0]
+    assert all(conn.closed for conn in grupos)

@@ -62,6 +62,7 @@ def test_get_grupo_fkt_devuelve_existente(client, monkeypatch):
     assert payload["es_rehabilitacion"] is False
     assert payload["mostrar_en_pantalla"] is False
     assert payload["miembros"] == [{"id": 11, "nombre": "Lic. Kinesio", "rol": "profesional"}]
+    assert payload["puede_gestionar_turnos_grupales"] is True
     assert "UPPER(TRIM(nombre)) = 'FKT' LIMIT 1" in " ".join(fake_cursor.executed[0][0].split())
     assert not any("INSERT INTO grupos_profesionales" in q for q, _ in fake_cursor.executed)
     assert fake_connection.committed is False
@@ -108,6 +109,7 @@ def test_get_grupo_fkt_crea_si_no_existe(client, monkeypatch):
         "consultorio": None,
         "mostrar_en_pantalla": False,
         "miembros": [],
+        "puede_gestionar_turnos_grupales": True,
     }
     inserts = [q for q, _ in fake_cursor.executed if "INSERT INTO grupos_profesionales" in q]
     assert len(inserts) == 1
