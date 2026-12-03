@@ -137,7 +137,11 @@ async function guardarDatos() {
         error.value = 'Completá los datos que faltan.';
         return;
     }
-    await confirmar(payload);
+    try {
+        await confirmar(payload);
+    } catch (fallo) {
+        error.value = fallo.response?.data?.error || 'No se pudo guardar los datos.';
+    }
 }
 
 async function elegirEspecialidad(item) {
