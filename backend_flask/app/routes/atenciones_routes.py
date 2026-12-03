@@ -3,8 +3,11 @@ import os
 from datetime import date, datetime, time, timedelta
 
 from flask import Blueprint, current_app, jsonify, request
+from flask_login import current_user, login_required
 from mysql.connector import IntegrityError
 from werkzeug.utils import secure_filename
+
+from app.utils.permisos import requiere_rol
 
 from app.atenciones.catalogo import (
     CAMPOS_INGRESO,
@@ -15,7 +18,7 @@ from app.atenciones.catalogo import (
 )
 from app.atenciones.horarios import huecos_libres, limite_horario, semana_de
 from app.database import get_connection
-from app.routes.turnos_routes import medico_disponible
+from app.routes.turnos_routes import _alinear_turno_grupal, medico_disponible
 from app.utils.pantalla import generar_clave, hash_clave
 
 bp_atenciones = Blueprint("atenciones", __name__)
@@ -630,6 +633,248 @@ def confirmar_identidad():
             apellido,
         )
         return resp, status
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+
+_ROLES_BANDEJA = ("director", "administrativo")
+
+
+def _cargar_solicitud(cursor, solicitud_id: int):
+    cursor.execute(
+        """
+        SELECT id, paciente_id, especialidad_codigo, estado, respuestas_json
+        FROM solicitudes_atencion
+        WHERE id = %s
+        LIMIT 1
+        """,
+        (solicitud_id,),
+    )
+    return cursor.fetchone()
+
+
+def _motivo_guardado(solicitud: dict) -> str:
+    raw = solicitud.get("respuestas_json")
+    if not raw:
+        return ""
+    try:
+        respuestas = json.loads(raw)
+    except json.JSONDecodeError:
+        return ""
+    motivo = respuestas.get("motivo") if isinstance(respuestas, dict) else ""
+    return "" if motivo is None else str(motivo)
+
+
+@bp_atenciones.route("/api/atenciones/solicitudes", methods=["GET"])
+@login_required
+@requiere_rol(*_ROLES_BANDEJA)
+def listar_solicitudes():
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT s.id, s.paciente_id, s.especialidad_codigo, s.estado,
+                   s.horario_preferido_inicio, s.horario_preferido_fin,
+                   s.turno_id, s.turno_grupal_id, s.respuestas_json,
+                   p.nombre, p.apellido, p.dni, p.nro_hc
+            FROM solicitudes_atencion s
+            JOIN pacientes p ON p.id = s.paciente_id
+            ORDER BY s.id DESC
+            """
+        )
+        filas = []
+        for row in cursor.fetchall():
+            esp = especialidad_por_codigo(row.get("especialidad_codigo") or "")
+            filas.append(
+                {
+                    "id": row["id"],
+                    "paciente_id": row["paciente_id"],
+                    "nombre": row.get("nombre"),
+                    "apellido": row.get("apellido"),
+                    "dni": row.get("dni"),
+                    "nro_hc": row.get("nro_hc"),
+                    "especialidad_codigo": row.get("especialidad_codigo"),
+                    "especialidad": esp["nombre"] if esp else None,
+                    "estado": row["estado"],
+                    "horario_preferido_inicio": row.get("horario_preferido_inicio"),
+                    "horario_preferido_fin": row.get("horario_preferido_fin"),
+                    "turno_id": row.get("turno_id"),
+                    "turno_grupal_id": row.get("turno_grupal_id"),
+                    "respuestas_json": row.get("respuestas_json"),
+                }
+            )
+        return jsonify(filas)
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@bp_atenciones.route("/api/atenciones/solicitudes/<int:solicitud_id>/contacto", methods=["POST"])
+@login_required
+@requiere_rol(*_ROLES_BANDEJA)
+def contactar_solicitud(solicitud_id: int):
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        solicitud = _cargar_solicitud(cursor, solicitud_id)
+        if not solicitud:
+            return jsonify({"error": "Solicitud no encontrada"}), 404
+        if solicitud["estado"] != "pendiente":
+            return jsonify({"error": "La solicitud no se puede contactar"}), 409
+        cursor.execute(
+            """
+            UPDATE solicitudes_atencion
+            SET estado = 'contactada', contactada_por = %s
+            WHERE id = %s
+            """,
+            (current_user.id, solicitud_id),
+        )
+        conn.commit()
+        return jsonify({"estado": "contactada", "solicitud_id": solicitud_id})
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@bp_atenciones.route("/api/atenciones/solicitudes/<int:solicitud_id>/descarte", methods=["POST"])
+@login_required
+@requiere_rol(*_ROLES_BANDEJA)
+def descartar_solicitud(solicitud_id: int):
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        solicitud = _cargar_solicitud(cursor, solicitud_id)
+        if not solicitud:
+            return jsonify({"error": "Solicitud no encontrada"}), 404
+        if solicitud["estado"] not in ("pendiente", "contactada"):
+            return jsonify({"error": "La solicitud no se puede descartar"}), 409
+        cursor.execute(
+            """
+            UPDATE solicitudes_atencion
+            SET estado = 'descartada'
+            WHERE id = %s
+            """,
+            (solicitud_id,),
+        )
+        conn.commit()
+        return jsonify({"estado": "descartada", "solicitud_id": solicitud_id})
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@bp_atenciones.route("/api/atenciones/solicitudes/<int:solicitud_id>/agenda", methods=["POST"])
+@login_required
+@requiere_rol(*_ROLES_BANDEJA)
+def agendar_solicitud(solicitud_id: int):
+    data = request.get_json(silent=True) or {}
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        solicitud = _cargar_solicitud(cursor, solicitud_id)
+        if not solicitud:
+            return jsonify({"error": "Solicitud no encontrada"}), 404
+        if not solicitud.get("especialidad_codigo"):
+            return jsonify({"error": "La solicitud no tiene especialidad"}), 400
+        if solicitud["estado"] not in ("pendiente", "contactada"):
+            return jsonify({"error": "La solicitud no se puede agendar"}), 409
+
+        esp = especialidad_por_codigo(solicitud["especialidad_codigo"])
+        if not esp:
+            return jsonify({"error": "Especialidad desconocida"}), 404
+        destino = _resolver_destino(cursor, esp)
+        if not destino:
+            return jsonify({"error": "Destino no encontrado"}), 409
+
+        horario_raw = data.get("horario_inicio")
+        if not horario_raw:
+            return jsonify({"error": "horario_inicio es obligatorio"}), 400
+        try:
+            horario_inicio = datetime.fromisoformat(str(horario_raw)).replace(second=0, microsecond=0)
+        except ValueError:
+            return jsonify({"error": "horario_inicio inválido"}), 400
+
+        huecos = _calcular_huecos(cursor, esp, semana_de(horario_inicio.date()), horario_inicio)
+        if not _horario_en_huecos(huecos, horario_inicio):
+            return jsonify({"error": "El horario elegido ya no está disponible"}), 409
+
+        motivo = _motivo_guardado(solicitud)
+        if esp.get("destino_tipo") == "grupo":
+            _inicio, fin, _ajuste, err = _alinear_turno_grupal(horario_inicio, None)
+            if err:
+                return jsonify({"error": err}), 400
+            cursor.execute(
+                """
+                INSERT INTO turnos_grupales (
+                    grupo_id, paciente_id, fecha_inicio, fecha_fin, motivo, creado_por, observaciones
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    destino["id"],
+                    solicitud["paciente_id"],
+                    horario_inicio.strftime("%Y-%m-%d %H:%M:%S"),
+                    fin.strftime("%Y-%m-%d %H:%M:%S"),
+                    motivo,
+                    current_user.id,
+                    None,
+                ),
+            )
+            turno_grupal_id = cursor.lastrowid
+            turno_id = None
+        else:
+            duracion = int(destino.get("duracion_turno") or 30)
+            fin = horario_inicio + timedelta(minutes=duracion)
+            cursor.execute(
+                """
+                INSERT INTO turnos (
+                    paciente_id, usuario_id, fecha_inicio, fecha_fin, motivo, observaciones,
+                    es_sobreturno, creado_por, creado_en
+                ) VALUES (%s, %s, %s, %s, %s, %s, 0, %s, NOW())
+                """,
+                (
+                    solicitud["paciente_id"],
+                    destino["id"],
+                    horario_inicio.strftime("%Y-%m-%d %H:%M:%S"),
+                    fin.strftime("%Y-%m-%d %H:%M:%S"),
+                    motivo,
+                    None,
+                    current_user.id,
+                ),
+            )
+            turno_id = cursor.lastrowid
+            turno_grupal_id = None
+
+        cursor.execute(
+            """
+            UPDATE solicitudes_atencion
+            SET estado = 'agendada',
+                turno_id = %s,
+                turno_grupal_id = %s,
+                agendada_por = %s
+            WHERE id = %s
+            """,
+            (turno_id, turno_grupal_id, current_user.id, solicitud_id),
+        )
+        conn.commit()
+        return jsonify(
+            {
+                "estado": "agendada",
+                "solicitud_id": solicitud_id,
+                "turno_id": turno_id,
+                "turno_grupal_id": turno_grupal_id,
+            }
+        ), 201
     except Exception:
         conn.rollback()
         raise
