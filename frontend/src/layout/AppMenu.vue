@@ -62,6 +62,11 @@ const model = computed(() => {
             items: [{ label: 'Pantalla de llamados', icon: 'pi pi-fw pi-desktop', to: '/pantalla-de-llamados' }]
         },
         {
+            label: 'Solicitudes de atención',
+            visible: ['director', 'administrativo'].includes(userStore.rol?.toLowerCase().trim()),
+            items: [{ label: 'Bandeja', icon: 'pi pi-fw pi-inbox', to: '/atenciones/solicitudes' }]
+        },
+        {
             label: 'Turnos',
             items: [
                 { label: 'Agenda', icon: 'pi pi-fw pi-calendar', to: '/turnos' },
