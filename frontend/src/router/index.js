@@ -34,6 +34,12 @@ const router = createRouter({
             component: () => import('@/views/pages/pantalla/PantallaTV.vue'),
             meta: { publica: true }
         },
+        {
+            path: '/atenciones',
+            name: 'atenciones',
+            component: () => import('@/views/pages/atenciones/AtencionesPublico.vue'),
+            meta: { publica: true }
+        },
         // 🌐 App principal (protegida)
         {
             path: '/',
@@ -104,6 +110,12 @@ const router = createRouter({
                     name: 'recetasElectronicas',
                     component: () => import('@/views/pages/recetas/RecetasElectronicas.vue'),
                     meta: { roles: ['director', 'profesional'] }
+                },
+                {
+                    path: 'atenciones/solicitudes',
+                    name: 'solicitudes-atencion',
+                    component: () => import('@/views/pages/atenciones/SolicitudesAtencion.vue'),
+                    meta: { roles: ['director', 'administrativo'] }
                 },
                 {
                     path: 'turnos',
