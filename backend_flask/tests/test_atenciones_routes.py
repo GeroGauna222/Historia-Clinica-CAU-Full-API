@@ -88,6 +88,31 @@ def test_confirmar_dni_nuevo_crea_ficha_y_solicitud(client, monkeypatch):
     assert "2403" in params
 
 
+def test_confirmar_paciente_existente_acepta_solo_el_celular(client, monkeypatch):
+    fake_cursor = FakeCursor(
+        fetchone_results=[
+            _paciente_ana_completo_excepto_celular(),
+            None,
+        ],
+        lastrowid=7,
+    )
+    fake_connection = FakeConnection(fake_cursor)
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
+
+    response = client.post(
+        "/api/atenciones/identidad/confirmar",
+        json={"dni": "30111001", "celular": "11 4444 5555"},
+    )
+    updates = [
+        params
+        for query, params in fake_cursor.executed
+        if "UPDATE pacientes" in query
+    ]
+    assert response.status_code == 200
+    assert updates
+    assert "11 4444 5555" in updates[0]
+
+
 def test_confirmar_reutiliza_solicitud_sin_especialidad(client, monkeypatch):
     paciente = _paciente_ana_completo_excepto_celular()
     paciente["celular"] = "11 5555 0101"
