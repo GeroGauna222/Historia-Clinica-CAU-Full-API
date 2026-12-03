@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 
 vi.mock('@/layout/AppLayout.vue', () => ({ default: { render: () => null } }));
 vi.mock('@/views/pages/pantalla/PantallaTV.vue', () => ({ default: { render: () => null } }));
+vi.mock('@/views/pages/atenciones/AtencionesPublico.vue', () => ({ default: { render: () => null } }));
 vi.mock('@/views/pages/auth/Login.vue', () => ({ default: { render: () => null } }));
 
 import router from './index';
@@ -16,6 +17,12 @@ describe('guard beforeEach', () => {
         fetchUser = vi.spyOn(useUserStore(), 'fetchUser').mockResolvedValue(undefined);
         await router.push('/auth/login?logged_out=1');
         fetchUser.mockClear();
+    });
+
+    it('/atenciones no consulta la sesión ni redirige al login', async () => {
+        await router.push('/atenciones');
+        expect(router.currentRoute.value.name).toBe('atenciones');
+        expect(fetchUser).not.toHaveBeenCalled();
     });
 
     it.each(['/pantalla', '/pantalla/', '/Pantalla'])('%s no consulta la sesión ni redirige al login', async (path) => {
