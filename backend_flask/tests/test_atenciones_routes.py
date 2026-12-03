@@ -1,3 +1,8 @@
+from datetime import date, datetime
+from io import BytesIO
+
+from io import BytesIO
+
 from mysql.connector import IntegrityError
 
 from conftest import FakeConnection, FakeCursor
@@ -240,6 +245,13 @@ def test_enviar_kinesiologia_sin_orden_no_crea_turno(client, monkeypatch):
     )
 
 
+def _disponibilidad_viernes_9():
+    # Semana del lunes 2026-11-30. El viernes 4 es el offset 4.
+    dias = [[] for _ in range(7)]
+    dias[4] = [{"hora_inicio": "09:00:00", "hora_fin": "10:00:00"}]
+    return dias
+
+
 def test_enviar_rechaza_hueco_que_ya_no_esta_libre(client, monkeypatch):
     _patch_visita_token(monkeypatch)
     fake_cursor = FakeCursor(
@@ -252,11 +264,17 @@ def test_enviar_rechaza_hueco_que_ya_no_esta_libre(client, monkeypatch):
             },
             {"id": 10, "nombre": "CLAUDIA SINGAL", "duracion_turno": 30},
         ],
-        fetchall_results=[[]],
+        fetchall_results=_disponibilidad_viernes_9(),
     )
     fake_connection = FakeConnection(fake_cursor)
     monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
-    monkeypatch.setattr(atenciones_routes, "medico_disponible", lambda *_a, **_k: False)
+    consultas = []
+
+    def medico_ocupado(*_args, **_kwargs):
+        consultas.append(True)
+        return False
+
+    monkeypatch.setattr(atenciones_routes, "medico_disponible", medico_ocupado)
 
     response = client.post(
         "/api/atenciones/solicitudes/8",
@@ -266,4 +284,82 @@ def test_enviar_rechaza_hueco_que_ya_no_esta_libre(client, monkeypatch):
         },
         headers={"X-Atencion-Visita": "token-plano"},
     )
+    queries = [query for query, _params in fake_cursor.executed]
     assert response.status_code == 409
+    assert consultas
+    assert not any("update solicitudes_atencion" in query.lower() for query in queries)
+
+
+def test_visita_sin_token_responde_404(client):
+    response = client.get("/api/atenciones/especialidades")
+    assert response.status_code == 404
+
+
+def test_archivo_que_no_es_pdf_ni_imagen_responde_400(client, monkeypatch):
+    _patch_visita_token(monkeypatch)
+    fake_cursor = FakeCursor(
+        fetchone_results=[
+            {
+                "id": 8,
+                "paciente_id": 1,
+                "especialidad_codigo": None,
+                "estado": "pendiente",
+            },
+            {"id": 3, "nombre": "FKT"},
+        ],
+        fetchall_results=[[]],
+    )
+    fake_connection = FakeConnection(fake_cursor)
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
+
+    response = client.post(
+        "/api/atenciones/solicitudes/8",
+        data={
+            "especialidad_codigo": "kinesiologia",
+            "respuestas": '{"orden_medica":"si","horario_inicio":"2026-12-04T09:00:00"}',
+            "orden": (BytesIO(b"<html></html>"), "orden.html"),
+        },
+        content_type="multipart/form-data",
+        headers={"X-Atencion-Visita": "token-plano"},
+    )
+    queries = [query for query, _params in fake_cursor.executed]
+    assert response.status_code == 400
+    assert not any("update solicitudes_atencion" in query.lower() for query in queries)
+
+
+def test_hueco_grupal_ocupado_no_se_ofrece(client, monkeypatch):
+    from datetime import datetime
+
+    _patch_visita_token(monkeypatch)
+
+    class Reloj(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 30, 8, 0)
+
+    monkeypatch.setattr(atenciones_routes, "datetime", Reloj)
+    fake_cursor = FakeCursor(
+        fetchone_results=[
+            {"id": 8, "paciente_id": 1, "especialidad_codigo": None, "estado": "pendiente"},
+            {"id": 3, "nombre": "FKT"},
+        ],
+        fetchall_results=[
+            [
+                {
+                    "fecha_inicio": datetime(2026, 11, 30, 9, 0),
+                    "fecha_fin": datetime(2026, 11, 30, 9, 30),
+                }
+            ]
+        ],
+    )
+    fake_connection = FakeConnection(fake_cursor)
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
+
+    response = client.get(
+        "/api/atenciones/especialidades/kinesiologia/huecos?semana=2026-11-30",
+        headers={"X-Atencion-Visita": "token-plano"},
+    )
+    huecos = response.get_json()
+    assert response.status_code == 200
+    assert "2026-11-30T09:00:00" not in huecos
+    assert "2026-11-30T09:30:00" in huecos
