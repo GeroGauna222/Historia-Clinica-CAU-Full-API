@@ -53,16 +53,17 @@ def _texto_vacio(valor) -> bool:
     return False
 
 
-def _payload_ingreso(data: dict) -> tuple[dict | None, str | None]:
+def _payload_ingreso(data: dict, campos=None) -> tuple[dict | None, str | None]:
     if not data or not str(data.get("dni") or "").strip():
         return None, "El DNI es obligatorio"
+    pedidos = CAMPOS_INGRESO if campos is None else campos
     ingress = {}
-    for campo in CAMPOS_INGRESO:
-        if campo not in data:
+    for campo in pedidos:
+        if campo not in data or _texto_vacio(data.get(campo)):
             return None, f"Falta el campo {campo}"
         ingress[campo] = data[campo]
     sexo = ingress.get("sexo")
-    if sexo not in _SEXOS_VALIDOS:
+    if sexo is not None and sexo not in _SEXOS_VALIDOS:
         return None, "sexo debe ser Masculino, Femenino u Otro"
     return ingress, None
 
@@ -504,7 +505,10 @@ def confirmar_identidad():
         if paciente and not faltantes_ingreso(paciente):
             ingress = {}
         else:
-            ingress, error = _payload_ingreso(data)
+            ingress, error = _payload_ingreso(
+                data,
+                faltantes_ingreso(paciente) if paciente else None,
+            )
             if error:
                 return jsonify({"error": error}), 400
 
