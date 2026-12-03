@@ -168,6 +168,8 @@ def confirmar_identidad():
                     return jsonify({"error": "No se pudo confirmar la identidad"}), 500
                 paciente_id = paciente["id"]
                 paciente_nuevo = False
+                nombre = paciente.get("nombre")
+                apellido = paciente.get("apellido")
         else:
             paciente_id = paciente["id"]
             nombre = paciente.get("nombre")
