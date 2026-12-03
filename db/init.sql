@@ -21,6 +21,8 @@ DROP TABLE IF EXISTS autenticacion_eventos;
 DROP TABLE IF EXISTS historia_archivos;
 DROP TABLE IF EXISTS recetas_electronicas;
 DROP TABLE IF EXISTS evolucion_archivos;
+DROP TABLE IF EXISTS solicitud_atencion_archivos;
+DROP TABLE IF EXISTS solicitudes_atencion;
 DROP TABLE IF EXISTS turnos;
 DROP TABLE IF EXISTS ausencias;
 DROP TABLE IF EXISTS disponibilidades;
@@ -386,6 +388,42 @@ CREATE TABLE turnos_grupales (
   DEFAULT CHARSET=utf8mb4
   COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE solicitudes_atencion (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    paciente_id INT NOT NULL,
+    especialidad_codigo VARCHAR(40) NULL,
+    respuestas_json TEXT NULL,
+    horario_preferido_inicio DATETIME NULL,
+    horario_preferido_fin DATETIME NULL,
+    estado ENUM('pendiente', 'contactada', 'agendada', 'descartada') NOT NULL DEFAULT 'pendiente',
+    turno_id INT NULL,
+    turno_grupal_id INT NULL,
+    visita_token_hash CHAR(64) NOT NULL,
+    creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actualizado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    contactada_por INT NULL,
+    agendada_por INT NULL,
+    FOREIGN KEY (paciente_id) REFERENCES pacientes(id),
+    FOREIGN KEY (turno_id) REFERENCES turnos(id),
+    FOREIGN KEY (turno_grupal_id) REFERENCES turnos_grupales(id),
+    FOREIGN KEY (contactada_por) REFERENCES usuarios(id),
+    FOREIGN KEY (agendada_por) REFERENCES usuarios(id)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE solicitud_atencion_archivos (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    solicitud_id INT NOT NULL,
+    campo ENUM('orden', 'orden_derivacion', 'estudios_complementarios') NOT NULL,
+    nombre_original VARCHAR(255) NOT NULL,
+    ruta VARCHAR(512) NOT NULL,
+    creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (solicitud_id) REFERENCES solicitudes_atencion(id)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE grupo_miembros (
     id INT AUTO_INCREMENT PRIMARY KEY,
     grupo_id INT NOT NULL,
@@ -644,6 +682,12 @@ INSERT INTO grupos_profesionales (nombre, descripcion, color, es_rehabilitacion)
 SELECT 'RPG', 'Reeducación postural global', '#7C3AED', 0
 WHERE NOT EXISTS (
     SELECT 1 FROM grupos_profesionales WHERE UPPER(TRIM(nombre)) = 'RPG'
+);
+
+INSERT INTO grupos_profesionales (nombre, descripcion, color, es_rehabilitacion)
+SELECT 'Laboratorio de Rendimiento Humano', 'Biomecánica y evaluación del rendimiento', '#0F766E', 0
+WHERE NOT EXISTS (
+    SELECT 1 FROM grupos_profesionales WHERE UPPER(TRIM(nombre)) = 'LABORATORIO DE RENDIMIENTO HUMANO'
 );
 
 -- ==============================================
