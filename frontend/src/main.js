@@ -42,11 +42,14 @@ async function bootstrap() {
 
     // 🧠 Obtener los datos del usuario antes de montar la app
     const userStore = useUserStore();
-    try {
-        await userStore.fetchUser();
-        console.log('✅ Usuario cargado:', userStore.nombre, '| Rol:', userStore.rol);
-    } catch (err) {
-        console.warn('⚠️ No se pudo cargar el usuario al iniciar:', err);
+    const destinoInicial = router.resolve(window.location.pathname);
+    if (destinoInicial.meta?.publica !== true) {
+        try {
+            await userStore.fetchUser();
+            console.log('✅ Usuario cargado:', userStore.nombre, '| Rol:', userStore.rol);
+        } catch (err) {
+            console.warn('⚠️ No se pudo cargar el usuario al iniciar:', err);
+        }
     }
 
     // 🔥 Ahora que el store tiene el rol, montamos la app

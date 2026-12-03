@@ -26,6 +26,12 @@ const router = createRouter({
             name: 'ResetContraseña',
             component: () => import('@/views/pages/auth/ResetPassword.vue')
         },
+        {
+            path: '/atenciones',
+            name: 'atenciones',
+            component: () => import('@/views/pages/atenciones/AtencionesPublico.vue'),
+            meta: { publica: true }
+        },
         // 🌐 App principal (protegida)
         {
             path: '/',
@@ -70,6 +76,12 @@ const router = createRouter({
                     props: true
                 },
                 // 📌 Turnos
+                {
+                    path: 'atenciones/solicitudes',
+                    name: 'solicitudes-atencion',
+                    component: () => import('@/views/pages/atenciones/SolicitudesAtencion.vue'),
+                    meta: { roles: ['director', 'administrativo'] }
+                },
                 {
                     path: 'turnos',
                     name: 'turnos',
@@ -223,7 +235,7 @@ const router = createRouter({
 router.beforeEach(async (to) => {
     const publicPages = ['/auth/login', '/recuperar', '/logout'];
     const isResetRoute = to.path.startsWith('/reset/');
-    const authRequired = !publicPages.includes(to.path) && !isResetRoute;
+    const authRequired = !publicPages.includes(to.path) && !isResetRoute && to.meta?.publica !== true;
     const userStore = useUserStore();
     const needsUser = authRequired || Boolean(to.meta.roles);
 

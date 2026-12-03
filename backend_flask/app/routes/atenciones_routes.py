@@ -354,7 +354,8 @@ def listar_especialidades():
 @bp_atenciones.route("/api/atenciones/especialidades/<codigo>/huecos", methods=["GET"])
 def listar_huecos_especialidad(codigo: str):
     token = _visita_token()
-    if not token:
+    equipo = current_user.is_authenticated and current_user.rol in ("director", "administrativo")
+    if not token and not equipo:
         return jsonify({"error": "Visita no encontrada"}), 404
 
     semana_raw = (request.args.get("semana") or "").strip()
@@ -374,9 +375,10 @@ def listar_huecos_especialidad(codigo: str):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        token_hash = hash_clave(token)
-        if not _cargar_solicitud_por_visita(cursor, token_hash):
-            return jsonify({"error": "Visita no encontrada"}), 404
+        if token:
+            token_hash = hash_clave(token)
+            if not _cargar_solicitud_por_visita(cursor, token_hash):
+                return jsonify({"error": "Visita no encontrada"}), 404
 
         huecos = _calcular_huecos(cursor, esp, semana)
         return jsonify([h.isoformat(sep="T") for h in huecos])
@@ -479,11 +481,9 @@ def enviar_solicitud_especialidad(solicitud_id: int):
 @bp_atenciones.route("/api/atenciones/identidad/confirmar", methods=["POST"])
 def confirmar_identidad():
     data = request.get_json(silent=True) or {}
-    ingress, error = _payload_ingreso(data)
-    if error:
-        return jsonify({"error": error}), 400
-
     dni = str(data.get("dni") or "").strip()
+    if not dni:
+        return jsonify({"error": "El DNI es obligatorio"}), 400
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     visita_token = generar_clave()
@@ -501,6 +501,12 @@ def confirmar_identidad():
             (dni,),
         )
         paciente = cursor.fetchone()
+        if paciente and not faltantes_ingreso(paciente):
+            ingress = {}
+        else:
+            ingress, error = _payload_ingreso(data)
+            if error:
+                return jsonify({"error": error}), 400
 
         if not paciente:
             paciente_nuevo = True

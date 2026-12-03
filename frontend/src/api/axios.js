@@ -22,9 +22,10 @@ api.interceptors.response.use(
             // Import diferido: si se importa el router arriba se arma un ciclo
             // (axios -> router -> stores/user -> usuarioService -> axios).
             const { default: router } = await import('@/router');
-            const currentPath = router.currentRoute?.value?.path || '';
+            const ruta = router.currentRoute?.value;
+            const currentPath = ruta?.path || '';
 
-            if (!isPublicPath(currentPath)) {
+            if (ruta?.meta?.publica !== true && !isPublicPath(currentPath)) {
                 router.push('/auth/login');
             }
         }
