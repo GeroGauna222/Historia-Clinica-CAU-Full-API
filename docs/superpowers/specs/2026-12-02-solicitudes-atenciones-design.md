@@ -13,7 +13,9 @@ La ruta `/atenciones` no pide sesión. El formulario va en este orden:
 1. **DNI.** La persona lo escribe.
 2. **Datos de ingreso, solo si faltan.** Si el DNI ya es un paciente, el formulario muestra nombre y apellido. Si a la ficha le falta algún dato de ingreso, pide solo esos. Si está completa, sigue. Si el DNI no existe, pide los datos de ingreso.
 3. **Especialidad.** Una por envío. La lista es fija y está definida en el sistema.
-4. **Datos de esa especialidad.** Al final, la persona elige un hueco libre del profesional o del grupo fijo de esa especialidad, y lee que ese horario todavía no está tomado.
+4. **Datos de esa especialidad.** Al final, la persona elige un hueco libre del destino fijo de esa especialidad, y lee que ese horario todavía no está tomado.
+
+La elección del horario muestra primero los huecos libres que quedan en la semana en curso, desde hoy. Una flecha abre la semana siguiente y otra vuelve a la anterior. No se ofrece un horario posterior a cuatro semanas contadas desde hoy. El equipo usa la misma regla cuando elige otro horario.
 
 Al confirmar la identidad se crea o se actualiza la ficha, y queda abierta una solicitud pendiente. Si la persona cierra ahí, el paciente ya existe y la solicitud queda a medias, sin especialidad.
 
@@ -64,7 +66,55 @@ Si dos personas confirman a la vez un DNI nuevo, una ficha se crea y la otra pas
 - Una solicitud agendada o descartada no se agenda, no se contacta y no se descarta de nuevo.
 - Consultar un DNI no devuelve la historia clínica.
 - Dos confirmaciones simultáneas del mismo DNI nuevo dejan una sola ficha.
+- El selector de horario no muestra huecos anteriores a hoy ni posteriores a cuatro semanas desde hoy. La primera vista es el resto de la semana en curso.
+- Kinesiología y Plantillas se envían sin motivo ni archivo cuando no hay orden médica. Si hay orden, el archivo es obligatorio.
+- RPG sin orden médica pide el motivo. Con orden, el archivo es obligatorio.
+- Biomecánica permite más de un estudio. Si elige otro, el texto es obligatorio. Los estudios complementarios pueden ir vacíos.
 
-## Antes de implementar
+## Datos de ingreso
 
-Este diseño no fija la lista de datos de ingreso ni las preguntas de cada especialidad. Esas dos listas se cierran aparte, antes del plan de implementación. El mecanismo de arriba no cambia con su contenido.
+El número de historia lo asigna el sistema. El DNI ya fue escrito. Si la ficha existe, se piden solo los que falten de esta lista:
+
+- nombre
+- apellido
+- fecha de nacimiento
+- sexo
+- celular
+- mail
+- domicilio, guardado en la dirección de la ficha
+- código postal
+- obra social, guardada en la cobertura de la ficha
+- número de cobertura, guardado en el mismo campo que el alta interna llama «Nº de Cobertura» (`nro_certificado`)
+
+Diagnóstico y antecedentes no se piden en este formulario.
+
+## Catálogo de especialidades
+
+El equipo no edita esta lista. Cada ítem tiene un solo destino.
+
+| Especialidad | Destino | Tipo de turno |
+| --- | --- | --- |
+| Traumatología | Claudia Singal | Agenda de un profesional |
+| Clínica médica | Claudio del Prete | Agenda de un profesional |
+| Cardiología turno mañana | Claudio del Prete | Agenda de un profesional |
+| Cardiología turno tarde | Gustavo Bernal | Agenda de un profesional |
+| Fisiatría | JM Queirolo | Agenda de un profesional |
+| Neuropediatría | Gorga | Agenda de un profesional |
+| Ginecología | Natalia Gómez | Agenda de un profesional |
+| Oftalmología | Verónica López | Agenda de un profesional |
+| Plantillas | Laboratorio de Rendimiento Humano | Turno de grupo |
+| Biomecánica | Laboratorio de Rendimiento Humano | Turno de grupo |
+| Kinesiología | FKT | Turno de grupo |
+| RPG | RPG | Turno de grupo |
+
+## Preguntas de cada especialidad
+
+Traumatología, Clínica médica, las dos de Cardiología, Fisiatría, Neuropediatría, Ginecología y Oftalmología piden solo el motivo.
+
+Kinesiología y Plantillas preguntan si hay orden médica. Si la respuesta es sí, hay que adjuntar un PDF o una imagen. Si la respuesta es no, la solicitud se envía igual, sin motivo y sin archivo.
+
+RPG pregunta si hay orden médica. Si la respuesta es sí, hay que adjuntar un PDF o una imagen. Si la respuesta es no, pide el motivo.
+
+Biomecánica pide uno o más estudios: análisis de marcha con baropodometría y plantillas (Medicus OSUNSAM sin cargo), evaluación deportiva personalizada, u otro con un texto. Avisa que hay que asistir con ropa deportiva y con todos los calzados deportivos y de uso cotidiano para el día del estudio. Pregunta si hay orden de derivación: si la hay, hay que adjuntar el archivo. Los estudios complementarios, como radiografías o electros, se pueden adjuntar y pueden ir vacíos. Completa experiencia deportiva, lesiones pasadas, frecuencia de entrenamiento, actividad actual, el estado y un detalle libre. El estado es uno de estos: con dolor o molestia, compitiendo con dolor o molestia, en proceso de rehabilitación, condición óptima.
+
+Los archivos de estas solicitudes aceptan PDF o imagen, con el mismo tope que el resto de los adjuntos del sistema.
