@@ -31,6 +31,24 @@ def test_rpg_sin_orden_exige_motivo():
     assert error == "El motivo es obligatorio"
 
 
+def test_kinesiologia_sin_orden_medica_rechaza_valor_invalido():
+    error = validar_respuestas("kinesiologia", {}, set())
+    assert error == "orden_medica debe ser si o no"
+
+
+def test_biomecanica_orden_derivacion_invalida():
+    error = validar_respuestas("biomecanica", {
+        "estudios": ["marcha_baropodometria_plantillas"],
+        "orden_derivacion": "tal vez",
+        "experiencia_deportiva": "federada",
+        "lesiones_pasadas": "ninguna",
+        "frecuencia_entrenamiento": "3 veces",
+        "tipo_entrenamiento": "running",
+        "estado_actual": "condicion_optima",
+    }, set())
+    assert error == "orden_derivacion debe ser si o no"
+
+
 def test_biomecanica_otro_exige_texto_y_complementarios_pueden_faltar():
     error = validar_respuestas("biomecanica", {
         "estudios": ["otro"],

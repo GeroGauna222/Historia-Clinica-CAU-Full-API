@@ -154,9 +154,10 @@ def validar_respuestas(
         if orden == "si":
             if "orden" not in archivos:
                 return "Adjuntá la orden médica"
-        elif orden == "no":
             return None
-        return None
+        if orden == "no":
+            return None
+        return "orden_medica debe ser si o no"
 
     if codigo == "rpg":
         orden = respuestas.get("orden_medica")
@@ -168,7 +169,7 @@ def validar_respuestas(
             if _texto_vacio(respuestas.get("motivo")):
                 return "El motivo es obligatorio"
             return None
-        return None
+        return "orden_medica debe ser si o no"
 
     if codigo == "biomecanica":
         estudios = respuestas.get("estudios")
@@ -180,8 +181,11 @@ def validar_respuestas(
         if "otro" in estudios and _texto_vacio(respuestas.get("otro_estudio")):
             return "Describí el otro estudio"
         orden_derivacion = respuestas.get("orden_derivacion")
-        if orden_derivacion == "si" and "orden_derivacion" not in archivos:
-            return "Adjuntá la orden de derivación"
+        if orden_derivacion == "si":
+            if "orden_derivacion" not in archivos:
+                return "Adjuntá la orden de derivación"
+        elif orden_derivacion != "no":
+            return "orden_derivacion debe ser si o no"
         for campo in (
             "experiencia_deportiva",
             "lesiones_pasadas",
