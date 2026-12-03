@@ -260,8 +260,33 @@ function cerrar() {
                 <label><input data-testid="orden-no" type="radio" value="no" v-model="ordenMedica" /> No</label>
                 <input v-if="ordenMedica === 'si'" type="file" class="block mt-2" @change="archivoOrden = $event.target.files[0]" />
             </div>
-            <div v-if="esBiomecanica" class="bg-status-con-aviso-bg text-status-con-aviso-fg border border-status-con-aviso-border rounded-lg p-3 mb-3">
-                Asistí con ropa deportiva y con todos los calzados deportivos y de uso cotidiano para el día del estudio.
+            <div v-if="esBiomecanica" class="mb-3">
+                <p class="bg-status-con-aviso-bg text-status-con-aviso-fg border border-status-con-aviso-border rounded-lg p-3 mb-3">
+                    Asistí con ropa deportiva y con todos los calzados deportivos y de uso cotidiano para el día del estudio.
+                </p>
+                <label class="block mb-1"><input type="checkbox" value="marcha_baropodometria_plantillas" v-model="estudios" /> Análisis de marcha + baropodometría + plantillas</label>
+                <label class="block mb-1"><input type="checkbox" value="evaluacion_deportiva" v-model="estudios" /> Evaluación deportiva</label>
+                <label class="block mb-1"><input type="checkbox" value="otro" v-model="estudios" /> Otro</label>
+                <input v-if="estudios.includes('otro')" v-model="otroEstudio" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Cuál" />
+                <div class="my-2">
+                    <label class="mr-3"><input type="radio" value="si" v-model="ordenDerivacion" /> Orden de derivación</label>
+                    <label><input type="radio" value="no" v-model="ordenDerivacion" /> Sin orden</label>
+                    <input v-if="ordenDerivacion === 'si'" type="file" class="block mt-2" @change="archivoOrden = $event.target.files[0]" />
+                </div>
+                <label class="block mb-1">Estudios complementarios</label>
+                <input type="file" class="block mb-2" @change="archivoComplementarios = $event.target.files[0]" />
+                <input v-model="textos.experiencia_deportiva" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Experiencia deportiva" />
+                <input v-model="textos.lesiones_pasadas" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Lesiones pasadas" />
+                <input v-model="textos.frecuencia_entrenamiento" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Frecuencia de entrenamiento" />
+                <input v-model="textos.tipo_entrenamiento" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Actividad actual" />
+                <select v-model="estadoActual" class="w-full border border-surface rounded-lg p-3 bg-card mb-2">
+                    <option value="">Estado actual</option>
+                    <option value="con_dolor">Con dolor o molestia</option>
+                    <option value="compitiendo_con_dolor">Compitiendo con dolor o molestia</option>
+                    <option value="rehabilitacion">En proceso de rehabilitación</option>
+                    <option value="condicion_optima">Condición óptima</option>
+                </select>
+                <textarea v-model="textos.detalles" class="w-full border border-surface rounded-lg p-3 bg-card" placeholder="Detalles" />
             </div>
             <p class="bg-status-con-aviso-bg text-status-con-aviso-fg border border-status-con-aviso-border rounded-lg p-3">Este horario todavía no está tomado. Queda sujeto a disponibilidad.</p>
             <div class="flex gap-2 my-3">
