@@ -1,11 +1,9 @@
-from datetime import date, datetime
-from io import BytesIO
-
+from datetime import datetime
 from io import BytesIO
 
 from mysql.connector import IntegrityError
 
-from conftest import FakeConnection, FakeCursor
+from conftest import FakeConnection, FakeCursor, MockUser, login_as
 
 from app.atenciones.catalogo import ESPECIALIDADES
 from app.routes import atenciones_routes
@@ -363,3 +361,88 @@ def test_hueco_grupal_ocupado_no_se_ofrece(client, monkeypatch):
     assert response.status_code == 200
     assert "2026-11-30T09:00:00" not in huecos
     assert "2026-11-30T09:30:00" in huecos
+
+
+def _login_administrativo(client):
+    login_as(client, MockUser(user_id=2, rol="administrativo"))
+
+
+def test_sin_especialidad_no_se_agenda(client, monkeypatch):
+    _login_administrativo(client)
+    fake_cursor = FakeCursor(
+        fetchone_results=[
+            {
+                "id": 2,
+                "paciente_id": 1,
+                "especialidad_codigo": None,
+                "estado": "pendiente",
+                "respuestas_json": None,
+            }
+        ]
+    )
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+
+    response = client.post(
+        "/api/atenciones/solicitudes/2/agenda",
+        json={"horario_inicio": "2026-12-04T09:00:00"},
+    )
+    assert response.status_code == 400
+
+
+def test_contactar_no_crea_turno(client, monkeypatch):
+    _login_administrativo(client)
+    fake_cursor = FakeCursor(
+        fetchone_results=[{"id": 1, "estado": "pendiente", "especialidad_codigo": "traumatologia"}]
+    )
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+
+    response = client.post("/api/atenciones/solicitudes/1/contacto")
+    queries = [query for query, _params in fake_cursor.executed]
+    assert response.status_code == 200
+    assert response.get_json()["estado"] == "contactada"
+    assert not any("insert into turnos" in query.lower() for query in queries)
+
+
+def test_agendar_profesional_liga_el_turno(client, monkeypatch):
+    _login_administrativo(client)
+    fake_cursor = FakeCursor(
+        fetchone_results=[
+            {
+                "id": 1,
+                "paciente_id": 4,
+                "especialidad_codigo": "traumatologia",
+                "estado": "pendiente",
+                "respuestas_json": '{"motivo":"control"}',
+            },
+            {"id": 10, "nombre": "CLAUDIA SINGAL", "duracion_turno": 30},
+        ],
+        lastrowid=55,
+    )
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+    monkeypatch.setattr(
+        atenciones_routes,
+        "_calcular_huecos",
+        lambda *_args, **_kwargs: [datetime(2026, 12, 4, 9, 0)],
+    )
+
+    response = client.post(
+        "/api/atenciones/solicitudes/1/agenda",
+        json={"horario_inicio": "2026-12-04T09:00:00"},
+    )
+    queries = [query for query, _params in fake_cursor.executed]
+    body = response.get_json()
+    assert response.status_code == 201
+    assert body["estado"] == "agendada"
+    assert body["turno_id"] == 55
+    assert any(query.strip().lower().startswith("insert into turnos ") for query in queries)
+
+
+def test_agendada_no_se_vuelve_a_contactar(client, monkeypatch):
+    _login_administrativo(client)
+    fake_cursor = FakeCursor(
+        fetchone_results=[{"id": 9, "estado": "agendada", "especialidad_codigo": "traumatologia"}]
+    )
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: FakeConnection(fake_cursor))
+
+    response = client.post("/api/atenciones/solicitudes/9/contacto")
+    assert response.status_code == 409
