@@ -174,6 +174,7 @@ from app.routes.health_routes import bp_health
 from app.routes.recetas_routes import bp_recetas
 from app.routes.facturacion_routes import bp_facturacion
 from app.routes.pantalla_routes import bp_pantalla
+from app.routes.atenciones_routes import bp_atenciones
 
 app.register_blueprint(bp_auth)
 app.register_blueprint(bp_usuarios)
@@ -191,6 +192,7 @@ app.register_blueprint(bp_health)
 app.register_blueprint(bp_recetas)
 app.register_blueprint(bp_facturacion)
 app.register_blueprint(bp_pantalla)
+app.register_blueprint(bp_atenciones)
 
 # -------------------------
 # Servir fotos de usuario
