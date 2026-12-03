@@ -1,8 +1,21 @@
-from flask import Blueprint, jsonify, request
-from mysql.connector import IntegrityError
+import json
+import os
+from datetime import date, datetime, time, timedelta
 
-from app.atenciones.catalogo import CAMPOS_INGRESO, faltantes_ingreso
+from flask import Blueprint, current_app, jsonify, request
+from mysql.connector import IntegrityError
+from werkzeug.utils import secure_filename
+
+from app.atenciones.catalogo import (
+    CAMPOS_INGRESO,
+    ESPECIALIDADES,
+    especialidad_por_codigo,
+    faltantes_ingreso,
+    validar_respuestas,
+)
+from app.atenciones.horarios import huecos_libres, limite_horario, semana_de
 from app.database import get_connection
+from app.routes.turnos_routes import medico_disponible
 from app.utils.pantalla import generar_clave, hash_clave
 
 bp_atenciones = Blueprint("atenciones", __name__)
@@ -10,6 +23,23 @@ bp_atenciones = Blueprint("atenciones", __name__)
 _SEXOS_VALIDOS = frozenset({"Masculino", "Femenino", "Otro"})
 
 _CAMPOS_PACIENTE_SELECT = ", ".join(CAMPOS_INGRESO)
+
+_HEADER_VISITA = "X-Atencion-Visita"
+
+_DIAS_ES = (
+    "Lunes",
+    "Martes",
+    "Miercoles",
+    "Jueves",
+    "Viernes",
+    "Sabado",
+    "Domingo",
+)
+
+_ARCHIVO_MAX_BYTES = 20 * 1024 * 1024
+_ARCHIVO_EXTENSIONES = frozenset({".pdf", ".jpg", ".jpeg", ".png"})
+
+_CAMPOS_ARCHIVO = frozenset({"orden", "orden_derivacion", "estudios_complementarios"})
 
 
 def _texto_vacio(valor) -> bool:
@@ -32,6 +62,211 @@ def _payload_ingreso(data: dict) -> tuple[dict | None, str | None]:
     if sexo not in _SEXOS_VALIDOS:
         return None, "sexo debe ser Masculino, Femenino u Otro"
     return ingress, None
+
+
+def _visita_token() -> str | None:
+    return (request.headers.get(_HEADER_VISITA) or "").strip() or None
+
+
+def _uploads_root() -> str:
+    configured = current_app.config.get("UPLOAD_FOLDER")
+    if current_app.testing and (not configured or configured == "/app/uploads"):
+        return os.path.join(os.getcwd(), "uploads")
+    return configured or os.path.join(os.getcwd(), "uploads")
+
+
+def _atenciones_archivos_root(solicitud_id: int) -> str:
+    return os.path.join(_uploads_root(), "atenciones", str(solicitud_id))
+
+
+def _combinar_fecha_hora(dia: date, hora) -> datetime:
+    if isinstance(hora, timedelta):
+        total = int(hora.total_seconds())
+        horas, resto = divmod(total, 3600)
+        minutos, segundos = divmod(resto, 60)
+        return datetime.combine(dia, time(horas, minutos, segundos))
+    if isinstance(hora, str):
+        partes = hora.split(":")
+        return datetime.combine(
+            dia,
+            time(int(partes[0]), int(partes[1]), int(partes[2]) if len(partes) > 2 else 0),
+        )
+    return datetime.combine(dia, hora)
+
+
+def _cargar_solicitud_por_visita(cursor, token_hash: str, solicitud_id: int | None = None):
+    if solicitud_id is not None:
+        cursor.execute(
+            """
+            SELECT id, paciente_id, especialidad_codigo, estado
+            FROM solicitudes_atencion
+            WHERE id = %s AND visita_token_hash = %s
+            LIMIT 1
+            """,
+            (solicitud_id, token_hash),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT id, paciente_id, especialidad_codigo, estado
+            FROM solicitudes_atencion
+            WHERE visita_token_hash = %s
+            LIMIT 1
+            """,
+            (token_hash,),
+        )
+    return cursor.fetchone()
+
+
+def _resolver_destino(cursor, esp: dict) -> dict | None:
+    nombre = str(esp.get("destino_nombre") or "").strip().upper()
+    if esp.get("destino_tipo") == "profesional":
+        cursor.execute(
+            """
+            SELECT id, nombre, duracion_turno
+            FROM usuarios
+            WHERE UPPER(TRIM(nombre)) = %s AND activo = 1
+            LIMIT 1
+            """,
+            (nombre,),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT id, nombre
+            FROM grupos_profesionales
+            WHERE UPPER(TRIM(nombre)) = %s
+            LIMIT 1
+            """,
+            (nombre,),
+        )
+    return cursor.fetchone()
+
+
+def _puede_completar_solicitud(solicitud: dict, codigo: str) -> bool:
+    if solicitud.get("estado") not in ("pendiente", "contactada"):
+        return False
+    actual = solicitud.get("especialidad_codigo")
+    if actual is None:
+        return True
+    return actual == codigo
+
+
+def _huecos_grupo(cursor, grupo_id: int, semana: date, ahora: datetime) -> list[datetime]:
+    bloques: list[tuple[datetime, datetime]] = []
+    for offset in range(5):
+        dia = semana + timedelta(days=offset)
+        bloques.append(
+            (_combinar_fecha_hora(dia, "08:00:00"), _combinar_fecha_hora(dia, "20:00:00"))
+        )
+    fin_semana = semana + timedelta(days=7)
+    cursor.execute(
+        """
+        SELECT fecha_inicio, fecha_fin
+        FROM turnos_grupales
+        WHERE grupo_id = %s
+          AND fecha_inicio < %s
+          AND fecha_fin > %s
+        """,
+        (grupo_id, fin_semana, semana),
+    )
+    ocupados = [
+        (row["fecha_inicio"], row["fecha_fin"])
+        for row in cursor.fetchall()
+        if row.get("fecha_inicio") and row.get("fecha_fin")
+    ]
+    return huecos_libres(bloques, ocupados, ahora, 30)
+
+
+def _huecos_profesional(
+    cursor, usuario_id: int, duracion: int, semana: date, ahora: datetime
+) -> list[datetime]:
+    paso = timedelta(minutes=duracion or 30)
+    limite = limite_horario(ahora)
+    inicios: list[datetime] = []
+
+    for offset in range(7):
+        dia = semana + timedelta(days=offset)
+        dia_es = _DIAS_ES[dia.weekday()]
+        cursor.execute(
+            """
+            SELECT hora_inicio, hora_fin
+            FROM disponibilidades
+            WHERE usuario_id = %s
+              AND dia_semana = %s
+              AND activo = 1
+            """,
+            (usuario_id, dia_es),
+        )
+        for fila in cursor.fetchall():
+            bloque_inicio = _combinar_fecha_hora(dia, fila["hora_inicio"])
+            bloque_fin = _combinar_fecha_hora(dia, fila["hora_fin"])
+            inicio = bloque_inicio
+            while inicio + paso <= bloque_fin:
+                fin_turno = inicio + paso
+                if inicio >= ahora and fin_turno <= limite:
+                    if medico_disponible(
+                        usuario_id,
+                        inicio.isoformat(sep="T"),
+                        fin_turno.isoformat(sep="T"),
+                    ):
+                        inicios.append(inicio)
+                inicio += paso
+
+    return sorted(set(inicios))
+
+
+def _calcular_huecos(cursor, esp: dict, semana: date, ahora: datetime | None = None) -> list[datetime]:
+    ahora = ahora or datetime.now().replace(second=0, microsecond=0)
+    destino = _resolver_destino(cursor, esp)
+    if not destino:
+        return []
+    if esp.get("destino_tipo") == "grupo":
+        return _huecos_grupo(cursor, destino["id"], semana, ahora)
+    return _huecos_profesional(
+        cursor, destino["id"], int(destino.get("duracion_turno") or 30), semana, ahora
+    )
+
+
+def _horario_en_huecos(huecos: list[datetime], inicio: datetime) -> bool:
+    return any(abs((h - inicio).total_seconds()) < 1 for h in huecos)
+
+
+def _duracion_turno_especialidad(cursor, esp: dict) -> int:
+    if esp.get("destino_tipo") == "grupo":
+        return 30
+    destino = _resolver_destino(cursor, esp)
+    if not destino:
+        return 30
+    return int(destino.get("duracion_turno") or 30)
+
+
+def _guardar_archivos_solicitud(cursor, solicitud_id: int, archivos_subidos: dict) -> str | None:
+    for campo, archivo in archivos_subidos.items():
+        if not archivo or not archivo.filename:
+            continue
+        nombre_original = archivo.filename.strip()
+        nombre_seguro = secure_filename(nombre_original)
+        extension = os.path.splitext(nombre_seguro)[1].lower()
+        if extension not in _ARCHIVO_EXTENSIONES:
+            return f"Formato no permitido para {nombre_original}"
+        contenido = archivo.read()
+        if len(contenido) > _ARCHIVO_MAX_BYTES:
+            return f"El archivo {nombre_original} supera el tamaño máximo"
+        destino_dir = _atenciones_archivos_root(solicitud_id)
+        os.makedirs(destino_dir, exist_ok=True)
+        ruta = os.path.join(destino_dir, nombre_seguro)
+        with open(ruta, "wb") as destino:
+            destino.write(contenido)
+        cursor.execute(
+            """
+            INSERT INTO solicitud_atencion_archivos (
+                solicitud_id, campo, nombre_original, ruta
+            ) VALUES (%s, %s, %s, %s)
+            """,
+            (solicitud_id, campo, nombre_original, ruta),
+        )
+    return None
 
 
 def _respuesta_confirmar(paciente_id, solicitud_id, visita_token, nombre, apellido):
@@ -77,6 +312,162 @@ def consultar_identidad():
                 "faltantes": faltantes_ingreso(paciente),
             }
         )
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@bp_atenciones.route("/api/atenciones/especialidades", methods=["GET"])
+def listar_especialidades():
+    token = _visita_token()
+    if not token:
+        return jsonify({"error": "Visita no encontrada"}), 404
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        token_hash = hash_clave(token)
+        if not _cargar_solicitud_por_visita(cursor, token_hash):
+            return jsonify({"error": "Visita no encontrada"}), 404
+
+        items = []
+        for esp in ESPECIALIDADES:
+            destino = _resolver_destino(cursor, esp)
+            if not destino:
+                continue
+            items.append(
+                {
+                    "codigo": esp["codigo"],
+                    "nombre": esp["nombre"],
+                    "destino": destino.get("nombre"),
+                }
+            )
+        return jsonify(items)
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@bp_atenciones.route("/api/atenciones/especialidades/<codigo>/huecos", methods=["GET"])
+def listar_huecos_especialidad(codigo: str):
+    token = _visita_token()
+    if not token:
+        return jsonify({"error": "Visita no encontrada"}), 404
+
+    semana_raw = (request.args.get("semana") or "").strip()
+    if not semana_raw:
+        return jsonify({"error": "semana es obligatorio"}), 400
+    try:
+        semana = date.fromisoformat(semana_raw)
+    except ValueError:
+        return jsonify({"error": "semana inválida"}), 400
+    if semana.weekday() != 0:
+        return jsonify({"error": "semana debe ser un lunes"}), 400
+
+    esp = especialidad_por_codigo(codigo)
+    if not esp:
+        return jsonify({"error": "Especialidad desconocida"}), 404
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        token_hash = hash_clave(token)
+        if not _cargar_solicitud_por_visita(cursor, token_hash):
+            return jsonify({"error": "Visita no encontrada"}), 404
+
+        huecos = _calcular_huecos(cursor, esp, semana)
+        return jsonify([h.isoformat(sep="T") for h in huecos])
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@bp_atenciones.route("/api/atenciones/solicitudes/<int:solicitud_id>", methods=["POST"])
+def enviar_solicitud_especialidad(solicitud_id: int):
+    token = _visita_token()
+    if not token:
+        return jsonify({"error": "Visita no encontrada"}), 404
+
+    codigo = (request.form.get("especialidad_codigo") or "").strip()
+    if not codigo:
+        return jsonify({"error": "especialidad_codigo es obligatorio"}), 400
+
+    esp = especialidad_por_codigo(codigo)
+    if not esp:
+        return jsonify({"error": "Especialidad desconocida"}), 404
+
+    raw_respuestas = request.form.get("respuestas") or ""
+    try:
+        respuestas = json.loads(raw_respuestas) if raw_respuestas else {}
+    except json.JSONDecodeError:
+        return jsonify({"error": "respuestas debe ser JSON válido"}), 400
+    if not isinstance(respuestas, dict):
+        return jsonify({"error": "respuestas debe ser un objeto JSON"}), 400
+
+    archivos_presentes = {
+        campo for campo in _CAMPOS_ARCHIVO if request.files.get(campo) and request.files[campo].filename
+    }
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        token_hash = hash_clave(token)
+        solicitud = _cargar_solicitud_por_visita(cursor, token_hash, solicitud_id)
+        if not solicitud:
+            return jsonify({"error": "Visita no encontrada"}), 404
+        if not _puede_completar_solicitud(solicitud, codigo):
+            return jsonify({"error": "La solicitud no puede completarse"}), 409
+
+        error_validacion = validar_respuestas(codigo, respuestas, archivos_presentes)
+        if error_validacion:
+            return jsonify({"error": error_validacion}), 400
+
+        horario_raw = respuestas.get("horario_inicio")
+        if not horario_raw:
+            return jsonify({"error": "horario_inicio es obligatorio"}), 400
+        try:
+            horario_inicio = datetime.fromisoformat(str(horario_raw))
+        except ValueError:
+            return jsonify({"error": "horario_inicio inválido"}), 400
+
+        semana = semana_de(horario_inicio.date())
+        huecos = _calcular_huecos(cursor, esp, semana, horario_inicio)
+        if not _horario_en_huecos(huecos, horario_inicio.replace(second=0, microsecond=0)):
+            return jsonify({"error": "El horario elegido ya no está disponible"}), 409
+
+        duracion = _duracion_turno_especialidad(cursor, esp)
+        horario_fin = horario_inicio + timedelta(minutes=duracion)
+
+        archivos_subidos = {
+            campo: request.files.get(campo) for campo in _CAMPOS_ARCHIVO if campo in request.files
+        }
+        error_archivo = _guardar_archivos_solicitud(cursor, solicitud_id, archivos_subidos)
+        if error_archivo:
+            conn.rollback()
+            return jsonify({"error": error_archivo}), 400
+
+        cursor.execute(
+            """
+            UPDATE solicitudes_atencion
+            SET especialidad_codigo = %s,
+                respuestas_json = %s,
+                horario_preferido_inicio = %s,
+                horario_preferido_fin = %s
+            WHERE id = %s
+            """,
+            (
+                codigo,
+                json.dumps(respuestas, ensure_ascii=False),
+                horario_inicio.strftime("%Y-%m-%d %H:%M:%S"),
+                horario_fin.strftime("%Y-%m-%d %H:%M:%S"),
+                solicitud_id,
+            ),
+        )
+        conn.commit()
+        return jsonify({"ok": True, "solicitud_id": solicitud_id}), 200
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         cursor.close()
         conn.close()
