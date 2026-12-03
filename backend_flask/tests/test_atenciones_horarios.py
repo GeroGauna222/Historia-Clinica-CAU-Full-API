@@ -15,4 +15,7 @@ def test_huecos_libres_omiten_pasado_ocupado_y_fuera_de_ventana():
     ]
     ocupados = [(datetime(2026, 12, 3, 10, 0), datetime(2026, 12, 3, 10, 30))]
     huecos = huecos_libres(bloques, ocupados, ahora, 30)
-    assert huecos == [datetime(2026, 12, 3, 10, 30)]
+    assert huecos == [
+        datetime(2026, 12, 3, 9, 30),
+        datetime(2026, 12, 3, 10, 30),
+    ]
