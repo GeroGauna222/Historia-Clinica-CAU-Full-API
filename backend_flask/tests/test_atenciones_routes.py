@@ -1,3 +1,5 @@
+from mysql.connector import IntegrityError
+
 from conftest import FakeConnection, FakeCursor
 
 from app.routes import atenciones_routes
@@ -115,3 +117,59 @@ def test_confirmar_reutiliza_solicitud_sin_especialidad(client, monkeypatch):
         query.strip().upper().startswith("INSERT INTO SOLICITUDES_ATENCION")
         for query, _params in fake_cursor.executed
     )
+
+
+def test_confirmar_insert_paciente_duplicado_devuelve_ficha_existente(client, monkeypatch):
+    existente = {
+        "id": 1,
+        "dni": "30111001",
+        "nombre": "ANA",
+        "apellido": "GOMEZ",
+        "fecha_nacimiento": "1990-04-12",
+        "sexo": "Femenino",
+        "celular": "11 5555 0101",
+        "email": "ana@example.com",
+        "direccion": "Calle 1",
+        "codigo_postal": "1870",
+        "cobertura": "IOMA",
+        "nro_certificado": "123",
+    }
+    fake_cursor = FakeCursor(
+        fetchone_results=[
+            None,
+            {"max_nro": 2402},
+            existente,
+            None,
+        ],
+        lastrowid=12,
+        execute_side_effects=[None, None, IntegrityError("Duplicate entry for dni")],
+    )
+    fake_connection = FakeConnection(fake_cursor)
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
+
+    response = client.post(
+        "/api/atenciones/identidad/confirmar",
+        json={
+            "dni": "30111001",
+            "nombre": "Otro",
+            "apellido": "Nombre",
+            "fecha_nacimiento": "1990-04-12",
+            "sexo": "Femenino",
+            "celular": "11 5555 0101",
+            "email": "ana@example.com",
+            "direccion": "Calle 1",
+            "codigo_postal": "1870",
+            "cobertura": "IOMA",
+            "nro_certificado": "123",
+        },
+    )
+    data = response.get_json()
+    assert response.status_code == 200
+    assert data["nombre"] == "ANA"
+    assert data["apellido"] == "GOMEZ"
+    inserts_pacientes = [
+        query
+        for query, _params in fake_cursor.executed
+        if query.strip().upper().startswith("INSERT INTO PACIENTES")
+    ]
+    assert len(inserts_pacientes) == 1
