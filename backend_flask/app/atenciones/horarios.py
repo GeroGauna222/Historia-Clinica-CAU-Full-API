@@ -30,7 +30,7 @@ def huecos_libres(
         while inicio + paso <= bloque_fin:
             fin_turno = inicio + paso
             if (
-                inicio > ahora
+                inicio >= ahora
                 and fin_turno <= limite
                 and not any(
                     _se_superponen(inicio, fin_turno, occ_i, occ_f)
