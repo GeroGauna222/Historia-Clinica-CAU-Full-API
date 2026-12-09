@@ -39,7 +39,7 @@ def test_consultar_dni_no_devuelve_la_historia(client, monkeypatch):
     assert response.status_code == 200
     assert data["existe"] is True
     assert data["nombre"] == "ANA"
-    assert data["faltantes"] == ["celular"]
+    assert data["faltantes"] == ["telefono_o_celular"]
     assert "email" not in data
     assert "direccion" not in data
     assert "diagnostico" not in data
@@ -65,7 +65,7 @@ def test_confirmar_dni_nuevo_crea_ficha_y_solicitud(client, monkeypatch):
             "apellido": "Diaz",
             "fecha_nacimiento": "1992-01-02",
             "sexo": "Femenino",
-            "celular": "11 5555 0199",
+            "telefono_o_celular": "11 5555 0199",
             "email": "nora@example.com",
             "direccion": "Calle 10",
             "codigo_postal": "1870",
@@ -101,7 +101,7 @@ def test_confirmar_paciente_existente_acepta_solo_el_celular(client, monkeypatch
 
     response = client.post(
         "/api/atenciones/identidad/confirmar",
-        json={"dni": "30111001", "celular": "11 4444 5555"},
+        json={"dni": "30111001", "telefono_o_celular": "11 4444 5555"},
     )
     updates = [
         params
@@ -246,7 +246,7 @@ def test_enviar_kinesiologia_sin_orden_no_crea_turno(client, monkeypatch):
             },
             {"id": 3, "nombre": "FKT"},
         ],
-        fetchall_results=[[]],
+        fetchall_results=_agenda_grupo_viernes(),
     )
     fake_connection = FakeConnection(fake_cursor)
     monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
@@ -268,11 +268,22 @@ def test_enviar_kinesiologia_sin_orden_no_crea_turno(client, monkeypatch):
     )
 
 
+def _agenda_grupo_viernes():
+    return [
+        [{"usuario_id": 1, "rol": "director"}],
+        [{"usuario_id": 1, "dia_semana": "Viernes", "hora_inicio": "08:00:00", "hora_fin": "12:00:00"}],
+        [],
+        [],
+        [],
+    ]
+
+
 def _disponibilidad_viernes_9():
-    # Semana del lunes 2026-11-30. El viernes 4 es el offset 4.
-    dias = [[] for _ in range(7)]
-    dias[4] = [{"hora_inicio": "09:00:00", "hora_fin": "10:00:00"}]
-    return dias
+    return [
+        [{"dia_semana": "Viernes", "hora_inicio": "09:00:00", "hora_fin": "10:00:00"}],
+        [],
+        [{"fecha_inicio": datetime(2026, 12, 4, 9, 0), "fecha_fin": datetime(2026, 12, 4, 9, 30)}],
+    ]
 
 
 def test_enviar_rechaza_hueco_que_ya_no_esta_libre(client, monkeypatch):
@@ -291,13 +302,6 @@ def test_enviar_rechaza_hueco_que_ya_no_esta_libre(client, monkeypatch):
     )
     fake_connection = FakeConnection(fake_cursor)
     monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
-    consultas = []
-
-    def medico_ocupado(*_args, **_kwargs):
-        consultas.append(True)
-        return False
-
-    monkeypatch.setattr(atenciones_routes, "medico_disponible", medico_ocupado)
 
     response = client.post(
         "/api/atenciones/solicitudes/8",
@@ -309,7 +313,6 @@ def test_enviar_rechaza_hueco_que_ya_no_esta_libre(client, monkeypatch):
     )
     queries = [query for query, _params in fake_cursor.executed]
     assert response.status_code == 409
-    assert consultas
     assert not any("update solicitudes_atencion" in query.lower() for query in queries)
 
 
@@ -330,7 +333,7 @@ def test_archivo_que_no_es_pdf_ni_imagen_responde_400(client, monkeypatch):
             },
             {"id": 3, "nombre": "FKT"},
         ],
-        fetchall_results=[[]],
+        fetchall_results=_agenda_grupo_viernes(),
     )
     fake_connection = FakeConnection(fake_cursor)
     monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
@@ -367,12 +370,16 @@ def test_hueco_grupal_ocupado_no_se_ofrece(client, monkeypatch):
             {"id": 3, "nombre": "FKT"},
         ],
         fetchall_results=[
+            [{"usuario_id": 1, "rol": "director"}],
+            [{"usuario_id": 1, "dia_semana": "Lunes", "hora_inicio": "09:00:00", "hora_fin": "10:00:00"}],
+            [],
+            [],
             [
                 {
                     "fecha_inicio": datetime(2026, 11, 30, 9, 0),
                     "fecha_fin": datetime(2026, 11, 30, 9, 30),
                 }
-            ]
+            ],
         ],
     )
     fake_connection = FakeConnection(fake_cursor)
@@ -384,6 +391,7 @@ def test_hueco_grupal_ocupado_no_se_ofrece(client, monkeypatch):
     )
     huecos = response.get_json()
     assert response.status_code == 200
+    assert "2026-11-30T08:00:00" not in huecos
     assert "2026-11-30T09:00:00" not in huecos
     assert "2026-11-30T09:30:00" in huecos
 

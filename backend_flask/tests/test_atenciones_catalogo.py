@@ -1,20 +1,38 @@
 from app.atenciones.catalogo import faltantes_ingreso, validar_respuestas
 
 
-def test_faltantes_ingreso_pide_solo_lo_vacio():
+def test_faltantes_ingreso_no_pide_celular_si_ya_hay_telefono():
     faltan = faltantes_ingreso({
         "nombre": "ANA",
         "apellido": "GOMEZ",
         "fecha_nacimiento": "1990-04-12",
         "sexo": "Femenino",
         "celular": "",
+        "telefono": "11 4000 0000",
         "email": "ana@example.com",
         "direccion": "Calle 1",
         "codigo_postal": "1870",
         "cobertura": "IOMA",
         "nro_certificado": "123",
     })
-    assert faltan == ["celular"]
+    assert faltan == []
+
+
+def test_faltantes_ingreso_pide_telefono_o_celular_si_no_hay_ninguno():
+    faltan = faltantes_ingreso({
+        "nombre": "ANA",
+        "apellido": "GOMEZ",
+        "fecha_nacimiento": "1990-04-12",
+        "sexo": "Femenino",
+        "celular": "",
+        "telefono": " ",
+        "email": "ana@example.com",
+        "direccion": "Calle 1",
+        "codigo_postal": "1870",
+        "cobertura": "IOMA",
+        "nro_certificado": "123",
+    })
+    assert faltan == ["telefono_o_celular"]
 
 
 def test_kinesiologia_sin_orden_no_exige_motivo_ni_archivo():
