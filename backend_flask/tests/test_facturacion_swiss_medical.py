@@ -8,7 +8,9 @@ from app.routes.facturacion_routes import (
     _build_export_matrix,
     _format_date_ar,
     _generate_xlsx_bytes,
+    _importe_facturado,
     _normalize_iva,
+    _ordenar_registros,
     _serialize_registro,
 )
 
@@ -31,6 +33,65 @@ def test_normalize_iva():
     assert _normalize_iva("OBLIGATORIO") == "OBLIGATORIO"
     assert _normalize_iva(None) == "OBLIGATORIO"
     assert _normalize_iva("") == "OBLIGATORIO"
+
+
+def test_importe_facturado_suma_iva_reducido_a_adherentes():
+    adherente = {
+        "financiador": "swiss_medical",
+        "iva": "ADHERENTE",
+        "importe": Decimal("12071.46"),
+        "es_asistencia_adicional": False,
+    }
+    assert _importe_facturado(adherente) == Decimal("13338.96")
+
+    obligatorio = {
+        "financiador": "swiss_medical",
+        "iva": "OBLIGATORIO",
+        "importe": Decimal("8720.09"),
+    }
+    assert _importe_facturado(obligatorio) == Decimal("8720.09")
+
+    asistencia = {
+        "financiador": "swiss_medical",
+        "iva": "ADHERENTE",
+        "importe": Decimal("12071.46"),
+        "es_asistencia_adicional": 1,
+    }
+    assert _importe_facturado(asistencia) == Decimal("0.00")
+
+    otro_financiador = {
+        "financiador": "medicus",
+        "iva": "ADHERENTE",
+        "importe": Decimal("100.00"),
+    }
+    assert _importe_facturado(otro_financiador) == Decimal("100.00")
+
+
+def test_ordenar_registros_por_paciente_y_por_importe_con_iva():
+    filas = [
+        {"id": 1, "fecha_realizacion": "2026-09-23", "paciente_nombre": "SANCHEZ", "nro_afiliado": "20", "practica_codigo": "43330102", "financiador": "swiss_medical", "iva": "ADHERENTE", "importe": Decimal("100.00")},
+        {"id": 2, "fecha_realizacion": "2026-09-01", "paciente_nombre": "ALVAREZ", "nro_afiliado": "10", "practica_codigo": "42011200", "financiador": "swiss_medical", "iva": "OBLIGATORIO", "importe": Decimal("200.00")},
+        {"id": 3, "fecha_realizacion": "2026-09-11", "paciente_nombre": "COSTA", "nro_afiliado": "30", "practica_codigo": "25010230", "financiador": "swiss_medical", "iva": "OBLIGATORIO", "importe": Decimal("50.00")},
+    ]
+
+    por_fecha = [r["id"] for r in _ordenar_registros(filas, "fecha")]
+    assert por_fecha == [2, 3, 1]
+
+    por_paciente = [r["paciente_nombre"] for r in _ordenar_registros(filas, "paciente")]
+    assert por_paciente == ["ALVAREZ", "COSTA", "SANCHEZ"]
+
+    por_afiliado = [r["id"] for r in _ordenar_registros(filas, "afiliado")]
+    assert por_afiliado == [2, 1, 3]
+
+    por_practica = [r["id"] for r in _ordenar_registros(filas, "practica")]
+    assert por_practica == [3, 2, 1]
+
+    # 100 * 1.105 = 110.50 queda entre 200 y 50
+    por_importe = [r["id"] for r in _ordenar_registros(filas, "importe")]
+    assert por_importe == [2, 1, 3]
+
+    desconocido = [r["id"] for r in _ordenar_registros(filas, "inyeccion")]
+    assert desconocido == [2, 3, 1]
 
 
 def test_format_date_ar():
@@ -62,6 +123,7 @@ def test_serialize_registro_swiss_fields():
     assert ser["iva"] == "OBLIGATORIO"
     assert ser["es_asistencia_adicional"] is True
     assert ser["importe"] == 0.0
+    assert ser["importe_facturado"] == 0.0
 
 
 def test_build_export_matrix_discapacidad():
@@ -207,6 +269,13 @@ def test_build_export_matrix_sin_discapacidad():
     # All rows have 10 cells
     for row in matrix:
         assert len(row) == 10
+
+    # Sanchez es adherente: 12071.46 + 10,5% = 13338.96. Los obligatorios no cambian.
+    # En prestaciones el valor es la columna 9; en consultas y prácticas, la 7.
+    assert matrix[2][3][0] == "ADHERENTE"
+    assert matrix[2][9] == (13338.96, "num")
+    assert matrix[6][7] == (8720.09, "num")
+    assert matrix[10][7] == (9899.46, "num")
 
     # Generate XLSX bytes
     xlsx_buf = _generate_xlsx_bytes(matrix, sheet_name="Swiss Sept 2026")
