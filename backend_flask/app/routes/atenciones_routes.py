@@ -1,5 +1,7 @@
+import hashlib
 import json
 import os
+import secrets
 from datetime import date, datetime, time, timedelta
 
 from flask import Blueprint, current_app, jsonify, request, send_file
@@ -27,9 +29,16 @@ from app.atenciones.horarios import (
 )
 from app.database import get_connection
 from app.routes.turnos_routes import _alinear_turno_grupal
-from app.utils.pantalla import generar_clave, hash_clave
 
 bp_atenciones = Blueprint("atenciones", __name__)
+
+
+def generar_clave():
+    return secrets.token_urlsafe(32)
+
+
+def hash_clave(clave):
+    return hashlib.sha256((clave or "").encode("utf-8")).hexdigest()
 
 _SEXOS_VALIDOS = frozenset({"Masculino", "Femenino", "Otro"})
 
@@ -959,7 +968,7 @@ def agendar_solicitud(solicitud_id: int):
 
         motivo = _motivo_guardado(solicitud)
         if esp.get("destino_tipo") == "grupo":
-            _inicio, fin, _ajuste, err = _alinear_turno_grupal(horario_inicio, None)
+            _inicio, fin, _ajuste, err = _alinear_turno_grupal(horario_inicio, None, PASO_GRUPO_MINUTOS)
             if err:
                 return jsonify({"error": err}), 400
             cursor.execute(
@@ -987,8 +996,8 @@ def agendar_solicitud(solicitud_id: int):
                 """
                 INSERT INTO turnos (
                     paciente_id, usuario_id, fecha_inicio, fecha_fin, motivo, observaciones,
-                    es_sobreturno, creado_por, creado_en
-                ) VALUES (%s, %s, %s, %s, %s, %s, 0, %s, NOW())
+                    creado_por, creado_en
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
                 """,
                 (
                     solicitud["paciente_id"],
