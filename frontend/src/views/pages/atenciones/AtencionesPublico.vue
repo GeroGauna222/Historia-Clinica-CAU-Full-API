@@ -1,5 +1,11 @@
 <script setup>
 import { computed, ref } from 'vue';
+import Button from 'primevue/button';
+import Checkbox from 'primevue/checkbox';
+import InputText from 'primevue/inputtext';
+import Select from 'primevue/select';
+import Textarea from 'primevue/textarea';
+import AgendaHuecos from './AgendaHuecos.vue';
 import atencionesService from '@/service/atencionesService';
 
 const props = defineProps({
@@ -13,6 +19,7 @@ const ETIQUETAS = {
     fecha_nacimiento: 'Fecha de nacimiento',
     sexo: 'Sexo',
     celular: 'Celular',
+    telefono_o_celular: 'Teléfono o celular',
     email: 'Mail',
     direccion: 'Domicilio',
     codigo_postal: 'Código postal',
@@ -49,6 +56,22 @@ const huecos = ref([]);
 const hueco = ref('');
 const semana = ref(lunesDe(new Date()));
 const error = ref('');
+const sexos = [
+    { label: 'Masculino', value: 'Masculino' },
+    { label: 'Femenino', value: 'Femenino' },
+    { label: 'Otro', value: 'Otro' }
+];
+const estados = [
+    { label: 'Con dolor o molestia', value: 'con_dolor' },
+    { label: 'Compitiendo con dolor o molestia', value: 'compitiendo_con_dolor' },
+    { label: 'En proceso de rehabilitación', value: 'rehabilitacion' },
+    { label: 'Condición óptima', value: 'condicion_optima' }
+];
+const opcionesEstudio = [
+    { value: 'marcha_baropodometria_plantillas', label: 'Análisis de marcha + baropodometría + plantillas' },
+    { value: 'evaluacion_deportiva', label: 'Evaluación deportiva' },
+    { value: 'otro', label: 'Otro' }
+];
 
 const esMotivo = computed(() =>
     ['traumatologia', 'clinica_medica', 'cardiologia_manana', 'cardiologia_tarde', 'fisiatria', 'neuropediatria', 'ginecologia', 'oftalmologia'].includes(codigo.value)
@@ -84,6 +107,21 @@ const puedeSemanaSiguiente = computed(() => {
     return siguiente <= limite;
 });
 const esSemanaActual = computed(() => ymd(semana.value) === ymd(lunesDe(new Date())));
+
+function valorCampo(valor) {
+    if (valor instanceof Date && !Number.isNaN(valor.getTime())) {
+        const mes = String(valor.getMonth() + 1).padStart(2, '0');
+        const dia = String(valor.getDate()).padStart(2, '0');
+        return `${valor.getFullYear()}-${mes}-${dia}`;
+    }
+    return valor == null ? '' : String(valor);
+}
+
+function elegirArchivo(evento, destino) {
+    const archivo = evento.target.files?.[0] || null;
+    if (destino === 'orden') archivoOrden.value = archivo;
+    else archivoComplementarios.value = archivo;
+}
 
 function lunesDe(fecha) {
     const copia = new Date(fecha);
@@ -131,7 +169,7 @@ async function confirmar(payload) {
 async function guardarDatos() {
     const payload = { dni: dni.value.replace(/\D/g, '') };
     for (const campo of faltantes.value) {
-        payload[campo] = datos.value[campo] || '';
+        payload[campo] = valorCampo(datos.value[campo]);
     }
     if (faltantes.value.some((campo) => !String(payload[campo]).trim())) {
         error.value = 'Completá los datos que faltan.';
@@ -227,85 +265,130 @@ function cerrar() {
 
 <template>
     <div class="bg-ground min-h-screen text-color">
-        <div v-if="paso === 'dni'" class="max-w-xl mx-auto p-6">
-            <h1 class="text-3xl font-medium mb-2">Pedí un turno</h1>
-            <p class="text-muted-color mb-4">Empezá con tu DNI.</p>
-            <label class="block mb-1" for="dni">DNI</label>
-            <input id="dni" data-testid="input-dni" v-model="dni" class="w-full border border-surface rounded-lg p-3 bg-card" />
-            <p v-if="error" class="text-status-sin-aviso-fg mt-2">{{ error }}</p>
-            <button data-testid="btn-continuar" class="mt-4 bg-primary text-primary-contrast rounded-lg px-4 py-2" type="button" @click="continuarDni">Continuar</button>
-        </div>
-
-        <div v-else-if="paso === 'datos'" class="max-w-xl mx-auto p-6">
-            <h1 class="text-3xl font-medium mb-2">{{ nombre ? `${nombre} ${apellido}` : 'Completá tus datos' }}</h1>
-            <div v-for="campo in faltantes" :key="campo" class="mb-3">
-                <label class="block mb-1">{{ ETIQUETAS[campo] || campo }}</label>
-                <input v-model="datos[campo]" class="w-full border border-surface rounded-lg p-3 bg-card" />
-            </div>
-            <p v-if="error" class="text-status-sin-aviso-fg">{{ error }}</p>
-            <button class="mt-4 bg-primary text-primary-contrast rounded-lg px-4 py-2" type="button" @click="guardarDatos">Confirmar identidad</button>
-        </div>
-
-        <div v-else-if="paso === 'especialidad'" class="max-w-xl mx-auto p-6">
-            <h1 class="text-3xl font-medium mb-2">{{ nombre }} {{ apellido }}</h1>
-            <h2 class="text-xl mb-4">Elegí una especialidad</h2>
-            <button v-for="item in especialidades" :key="item.codigo" class="block w-full text-left border border-surface rounded-lg p-3 mb-2 bg-card" type="button" @click="elegirEspecialidad(item)">
-                <strong>{{ item.nombre }}</strong>
-                <span class="block text-muted-color">{{ item.destino }}</span>
-            </button>
-            <button class="mt-2" type="button" @click="cerrar">Cerrar visita</button>
-        </div>
-
-        <div v-else-if="paso === 'pedido'" class="max-w-xl mx-auto p-6">
-            <h1 class="text-3xl font-medium mb-4">Datos de la especialidad</h1>
-            <textarea v-if="esMotivo || (esRpg && ordenMedica === 'no')" v-model="motivo" data-testid="motivo" class="w-full border border-surface rounded-lg p-3 bg-card" placeholder="Motivo" />
-            <div v-if="esOrdenSimple || esRpg" class="my-3">
-                <label class="mr-3"><input data-testid="orden-si" type="radio" value="si" v-model="ordenMedica" /> Sí, tengo orden</label>
-                <label><input data-testid="orden-no" type="radio" value="no" v-model="ordenMedica" /> No</label>
-                <input v-if="ordenMedica === 'si'" type="file" class="block mt-2" @change="archivoOrden = $event.target.files[0]" />
-            </div>
-            <div v-if="esBiomecanica" class="mb-3">
-                <p class="bg-status-con-aviso-bg text-status-con-aviso-fg border border-status-con-aviso-border rounded-lg p-3 mb-3">
-                    Asistí con ropa deportiva y con todos los calzados deportivos y de uso cotidiano para el día del estudio.
-                </p>
-                <label class="block mb-1"><input type="checkbox" value="marcha_baropodometria_plantillas" v-model="estudios" /> Análisis de marcha + baropodometría + plantillas</label>
-                <label class="block mb-1"><input type="checkbox" value="evaluacion_deportiva" v-model="estudios" /> Evaluación deportiva</label>
-                <label class="block mb-1"><input type="checkbox" value="otro" v-model="estudios" /> Otro</label>
-                <input v-if="estudios.includes('otro')" v-model="otroEstudio" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Cuál" />
-                <div class="my-2">
-                    <label class="mr-3"><input type="radio" value="si" v-model="ordenDerivacion" /> Orden de derivación</label>
-                    <label><input type="radio" value="no" v-model="ordenDerivacion" /> Sin orden</label>
-                    <input v-if="ordenDerivacion === 'si'" type="file" class="block mt-2" @change="archivoOrden = $event.target.files[0]" />
+        <div class="max-w-xl mx-auto p-6">
+            <div v-if="paso === 'dni'" class="bg-card border border-surface shadow-xl rounded-2xl p-6 flex flex-col gap-4">
+                <div>
+                    <h1 class="text-3xl font-medium">Pedí un turno</h1>
+                    <p class="text-muted-color mt-1">Empezá con tu DNI.</p>
                 </div>
-                <label class="block mb-1">Estudios complementarios</label>
-                <input type="file" class="block mb-2" @change="archivoComplementarios = $event.target.files[0]" />
-                <input v-model="textos.experiencia_deportiva" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Experiencia deportiva" />
-                <input v-model="textos.lesiones_pasadas" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Lesiones pasadas" />
-                <input v-model="textos.frecuencia_entrenamiento" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Frecuencia de entrenamiento" />
-                <input v-model="textos.tipo_entrenamiento" class="w-full border border-surface rounded-lg p-3 bg-card mb-2" placeholder="Actividad actual" />
-                <select v-model="estadoActual" class="w-full border border-surface rounded-lg p-3 bg-card mb-2">
-                    <option value="">Estado actual</option>
-                    <option value="con_dolor">Con dolor o molestia</option>
-                    <option value="compitiendo_con_dolor">Compitiendo con dolor o molestia</option>
-                    <option value="rehabilitacion">En proceso de rehabilitación</option>
-                    <option value="condicion_optima">Condición óptima</option>
-                </select>
-                <textarea v-model="textos.detalles" class="w-full border border-surface rounded-lg p-3 bg-card" placeholder="Detalles" />
+                <div class="flex flex-col gap-2">
+                    <label class="font-medium" for="dni">DNI</label>
+                    <InputText id="dni" data-testid="input-dni" v-model="dni" inputmode="numeric" fluid />
+                </div>
+                <p v-if="error" class="text-status-sin-aviso-fg">{{ error }}</p>
+                <Button data-testid="btn-continuar" label="Continuar" @click="continuarDni" />
             </div>
-            <p class="bg-status-con-aviso-bg text-status-con-aviso-fg border border-status-con-aviso-border rounded-lg p-3">Este horario todavía no está tomado. Queda sujeto a disponibilidad.</p>
-            <div class="flex gap-2 my-3">
-                <button v-if="!esSemanaActual" type="button" @click="moverSemana(-7)">Semana anterior</button>
-                <button v-if="puedeSemanaSiguiente" type="button" @click="moverSemana(7)">Semana siguiente</button>
-            </div>
-            <button v-for="item in huecos" :key="item" class="block w-full text-left border border-surface rounded-lg p-2 mb-2" :class="{ 'bg-primary text-primary-contrast': hueco === item }" type="button" @click="hueco = item">{{ item }}</button>
-            <p v-if="error" class="text-status-sin-aviso-fg">{{ error }}</p>
-            <button data-testid="btn-enviar" class="mt-4 bg-primary text-primary-contrast rounded-lg px-4 py-2" type="button" :disabled="!puedeEnviar" @click="enviar">Enviar solicitud</button>
-        </div>
 
-        <div v-else class="max-w-xl mx-auto p-6">
-            <p class="bg-status-presente-bg text-status-presente-fg rounded-lg p-4">Solicitud enviada. El turno no está tomado.</p>
-            <button class="mt-4 mr-2 bg-primary text-primary-contrast rounded-lg px-4 py-2" type="button" @click="otraEspecialidad">Pedir otra especialidad</button>
-            <button type="button" @click="cerrar">Cerrar visita</button>
+            <div v-else-if="paso === 'datos'" class="bg-card border border-surface shadow-xl rounded-2xl p-6 flex flex-col gap-4">
+                <h1 class="text-3xl font-medium">{{ nombre ? `${nombre} ${apellido}` : 'Completá tus datos' }}</h1>
+                <div v-for="campo in faltantes" :key="campo" class="flex flex-col gap-2">
+                    <label class="font-medium" :for="`dato-${campo}`">{{ ETIQUETAS[campo] || campo }}</label>
+                    <Select
+                        v-if="campo === 'sexo'"
+                        :inputId="`dato-${campo}`"
+                        v-model="datos[campo]"
+                        :options="sexos"
+                        optionLabel="label"
+                        optionValue="value"
+                        placeholder="Elegí una opción"
+                        fluid
+                    />
+                    <InputText v-else-if="campo === 'fecha_nacimiento'" :id="`dato-${campo}`" v-model="datos[campo]" type="date" fluid />
+                    <InputText v-else :id="`dato-${campo}`" v-model="datos[campo]" :type="campo === 'email' ? 'email' : 'text'" fluid />
+                </div>
+                <p v-if="error" class="text-status-sin-aviso-fg">{{ error }}</p>
+                <Button label="Confirmar identidad" @click="guardarDatos" />
+            </div>
+
+            <div v-else-if="paso === 'especialidad'" class="flex flex-col gap-4">
+                <div>
+                    <h1 class="text-3xl font-medium">{{ nombre }} {{ apellido }}</h1>
+                    <h2 class="text-xl text-muted-color mt-1">Elegí una especialidad</h2>
+                </div>
+                <button
+                    v-for="item in especialidades"
+                    :key="item.codigo"
+                    class="w-full text-left border border-surface rounded-xl p-4 bg-card shadow-sm hover:border-primary"
+                    type="button"
+                    @click="elegirEspecialidad(item)"
+                >
+                    <strong class="block">{{ item.nombre }}</strong>
+                    <span class="block text-muted-color mt-1">{{ item.destino }}</span>
+                </button>
+                <Button label="Cerrar visita" severity="secondary" outlined @click="cerrar" />
+            </div>
+
+            <div v-else-if="paso === 'pedido'" class="bg-card border border-surface shadow-xl rounded-2xl p-6 flex flex-col gap-4">
+                <h1 class="text-3xl font-medium">Datos de la especialidad</h1>
+                <div v-if="esMotivo || (esRpg && ordenMedica === 'no')" class="flex flex-col gap-2">
+                    <label class="font-medium" for="motivo">Motivo</label>
+                    <Textarea id="motivo" v-model="motivo" data-testid="motivo" rows="4" autoResize fluid />
+                </div>
+                <div v-if="esOrdenSimple || esRpg" class="flex flex-col gap-3">
+                    <span class="font-medium">Orden médica</span>
+                    <div class="flex flex-wrap gap-2">
+                        <Button data-testid="orden-si" type="button" label="Sí, tengo orden" :outlined="ordenMedica !== 'si'" @click="ordenMedica = 'si'" />
+                        <Button data-testid="orden-no" type="button" label="No" :outlined="ordenMedica !== 'no'" @click="ordenMedica = 'no'" />
+                    </div>
+                    <label v-if="ordenMedica === 'si'" class="inline-flex items-center gap-2 border border-surface rounded-lg px-3 py-2 cursor-pointer w-fit">
+                        <i class="pi pi-paperclip" />
+                        <span>{{ archivoOrden ? archivoOrden.name : 'Adjuntar PDF o imagen' }}</span>
+                        <input class="sr-only" type="file" accept="image/*,.pdf" @change="elegirArchivo($event, 'orden')" />
+                    </label>
+                </div>
+                <div v-if="esBiomecanica" class="flex flex-col gap-3">
+                    <p class="bg-status-con-aviso-bg text-status-con-aviso-fg border border-status-con-aviso-border rounded-lg p-3">
+                        Asistí con ropa deportiva y con todos los calzados deportivos y de uso cotidiano para el día del estudio.
+                    </p>
+                    <span class="font-medium">Estudios</span>
+                    <div v-for="opcion in opcionesEstudio" :key="opcion.value" class="flex items-center gap-2">
+                        <Checkbox v-model="estudios" :inputId="`estudio-${opcion.value}`" :value="opcion.value" />
+                        <label :for="`estudio-${opcion.value}`">{{ opcion.label }}</label>
+                    </div>
+                    <InputText v-if="estudios.includes('otro')" v-model="otroEstudio" placeholder="Cuál" fluid />
+                    <span class="font-medium">Orden de derivación</span>
+                    <div class="flex flex-wrap gap-2">
+                        <Button type="button" label="Con orden" :outlined="ordenDerivacion !== 'si'" @click="ordenDerivacion = 'si'" />
+                        <Button type="button" label="Sin orden" :outlined="ordenDerivacion !== 'no'" @click="ordenDerivacion = 'no'" />
+                    </div>
+                    <label v-if="ordenDerivacion === 'si'" class="inline-flex items-center gap-2 border border-surface rounded-lg px-3 py-2 cursor-pointer w-fit">
+                        <i class="pi pi-paperclip" />
+                        <span>{{ archivoOrden ? archivoOrden.name : 'Adjuntar orden de derivación' }}</span>
+                        <input class="sr-only" type="file" accept="image/*,.pdf" @change="elegirArchivo($event, 'orden')" />
+                    </label>
+                    <label class="inline-flex items-center gap-2 border border-surface rounded-lg px-3 py-2 cursor-pointer w-fit">
+                        <i class="pi pi-paperclip" />
+                        <span>{{ archivoComplementarios ? archivoComplementarios.name : 'Estudios complementarios (opcional)' }}</span>
+                        <input class="sr-only" type="file" accept="image/*,.pdf" @change="elegirArchivo($event, 'complementarios')" />
+                    </label>
+                    <InputText v-model="textos.experiencia_deportiva" placeholder="Experiencia deportiva" fluid />
+                    <InputText v-model="textos.lesiones_pasadas" placeholder="Lesiones pasadas" fluid />
+                    <InputText v-model="textos.frecuencia_entrenamiento" placeholder="Frecuencia de entrenamiento" fluid />
+                    <InputText v-model="textos.tipo_entrenamiento" placeholder="Actividad actual" fluid />
+                    <Select v-model="estadoActual" :options="estados" optionLabel="label" optionValue="value" placeholder="Estado actual" fluid />
+                    <Textarea v-model="textos.detalles" rows="3" autoResize placeholder="Detalles" fluid />
+                </div>
+                <p class="bg-status-con-aviso-bg text-status-con-aviso-fg border border-status-con-aviso-border rounded-lg p-3">Este horario todavía no está tomado. Queda sujeto a disponibilidad.</p>
+                <AgendaHuecos
+                    v-model="hueco"
+                    :huecos="huecos"
+                    :semana="ymd(semana)"
+                    :puede-anterior="!esSemanaActual"
+                    :puede-siguiente="puedeSemanaSiguiente"
+                    @anterior="moverSemana(-7)"
+                    @siguiente="moverSemana(7)"
+                />
+                <p v-if="error" class="text-status-sin-aviso-fg">{{ error }}</p>
+                <Button data-testid="btn-enviar" label="Enviar solicitud" :disabled="!puedeEnviar" @click="enviar" />
+            </div>
+
+            <div v-else class="bg-card border border-surface shadow-xl rounded-2xl p-6 flex flex-col gap-4">
+                <p class="bg-status-presente-bg text-status-presente-fg rounded-lg p-4">Solicitud enviada. El turno no está tomado.</p>
+                <div class="flex flex-wrap gap-2">
+                    <Button label="Pedir otra especialidad" @click="otraEspecialidad" />
+                    <Button label="Cerrar visita" severity="secondary" outlined @click="cerrar" />
+                </div>
+            </div>
         </div>
     </div>
 </template>

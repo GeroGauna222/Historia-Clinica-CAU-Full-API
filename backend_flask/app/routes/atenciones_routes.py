@@ -2,7 +2,7 @@ import json
 import os
 from datetime import date, datetime, time, timedelta
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_file
 from flask_login import current_user, login_required
 from mysql.connector import IntegrityError
 from werkzeug.utils import secure_filename
@@ -12,20 +12,28 @@ from app.utils.permisos import requiere_rol
 from app.atenciones.catalogo import (
     CAMPOS_INGRESO,
     ESPECIALIDADES,
+    campos_formulario_nuevo,
     especialidad_por_codigo,
     faltantes_ingreso,
     validar_respuestas,
 )
-from app.atenciones.horarios import huecos_libres, limite_horario, semana_de
+from app.atenciones.horarios import (
+    ANCLA_GRUPO,
+    ANCLA_PROFESIONAL,
+    PASO_GRUPO_MINUTOS,
+    bloques_comunes,
+    huecos_en_grilla,
+    semana_de,
+)
 from app.database import get_connection
-from app.routes.turnos_routes import _alinear_turno_grupal, medico_disponible
+from app.routes.turnos_routes import _alinear_turno_grupal
 from app.utils.pantalla import generar_clave, hash_clave
 
 bp_atenciones = Blueprint("atenciones", __name__)
 
 _SEXOS_VALIDOS = frozenset({"Masculino", "Femenino", "Otro"})
 
-_CAMPOS_PACIENTE_SELECT = ", ".join(CAMPOS_INGRESO)
+_CAMPOS_PACIENTE_SELECT = ", ".join((*CAMPOS_INGRESO, "telefono"))
 
 _HEADER_VISITA = "X-Atencion-Visita"
 
@@ -59,9 +67,12 @@ def _payload_ingreso(data: dict, campos=None) -> tuple[dict | None, str | None]:
     pedidos = CAMPOS_INGRESO if campos is None else campos
     ingress = {}
     for campo in pedidos:
-        if campo not in data or _texto_vacio(data.get(campo)):
+        valor = data.get(campo)
+        if campo == "telefono_o_celular" and _texto_vacio(valor):
+            valor = data.get("celular")
+        if _texto_vacio(valor):
             return None, f"Falta el campo {campo}"
-        ingress[campo] = data[campo]
+        ingress[campo] = valor
     sexo = ingress.get("sexo")
     if sexo is not None and sexo not in _SEXOS_VALIDOS:
         return None, "sexo debe ser Masculino, Femenino u Otro"
@@ -127,7 +138,7 @@ def _resolver_destino(cursor, esp: dict) -> dict | None:
     if esp.get("destino_tipo") == "profesional":
         cursor.execute(
             """
-            SELECT id, nombre, duracion_turno
+            SELECT id, nombre, duracion_turno, rol
             FROM usuarios
             WHERE UPPER(TRIM(nombre)) = %s AND activo = 1
             LIMIT 1
@@ -156,14 +167,84 @@ def _puede_completar_solicitud(solicitud: dict, codigo: str) -> bool:
     return actual == codigo
 
 
-def _huecos_grupo(cursor, grupo_id: int, semana: date, ahora: datetime) -> list[datetime]:
+def _intervalos(filas) -> list[tuple[datetime, datetime]]:
+    return [
+        (fila["fecha_inicio"], fila["fecha_fin"])
+        for fila in filas
+        if fila.get("fecha_inicio") and fila.get("fecha_fin")
+    ]
+
+
+def _bloques_de_disponibilidad(filas, semana: date) -> list[tuple[datetime, datetime]]:
     bloques: list[tuple[datetime, datetime]] = []
-    for offset in range(5):
+    for offset in range(7):
         dia = semana + timedelta(days=offset)
-        bloques.append(
-            (_combinar_fecha_hora(dia, "08:00:00"), _combinar_fecha_hora(dia, "20:00:00"))
-        )
-    fin_semana = semana + timedelta(days=7)
+        dia_es = _DIAS_ES[dia.weekday()]
+        for fila in filas:
+            if fila.get("dia_semana") != dia_es:
+                continue
+            bloques.append(
+                (
+                    _combinar_fecha_hora(dia, fila["hora_inicio"]),
+                    _combinar_fecha_hora(dia, fila["hora_fin"]),
+                )
+            )
+    return bloques
+
+
+def _rangos_de(cursor, tabla: str, usuario_ids: list[int], desde: datetime, hasta: datetime):
+    if not usuario_ids or tabla not in ("ausencias", "turnos"):
+        return []
+    marcas = ",".join(["%s"] * len(usuario_ids))
+    cursor.execute(
+        f"""
+        SELECT fecha_inicio, fecha_fin
+        FROM {tabla}
+        WHERE usuario_id IN ({marcas})
+          AND fecha_inicio < %s
+          AND fecha_fin > %s
+        """,
+        tuple(usuario_ids) + (hasta, desde),
+    )
+    return _intervalos(cursor.fetchall())
+
+
+def _huecos_grupo(cursor, grupo_id: int, semana: date, ahora: datetime) -> list[datetime]:
+    cursor.execute(
+        """
+        SELECT u.id AS usuario_id, u.rol
+        FROM grupo_miembros gm
+        JOIN usuarios u ON u.id = gm.usuario_id
+        WHERE gm.grupo_id = %s AND u.activo = 1
+        """,
+        (grupo_id,),
+    )
+    miembros = cursor.fetchall()
+    if not miembros:
+        return []
+
+    ids = [miembro["usuario_id"] for miembro in miembros]
+    marcas = ",".join(["%s"] * len(ids))
+    cursor.execute(
+        f"""
+        SELECT usuario_id, dia_semana, hora_inicio, hora_fin
+        FROM disponibilidades
+        WHERE activo = 1 AND usuario_id IN ({marcas})
+        """,
+        tuple(ids),
+    )
+    filas = cursor.fetchall()
+    por_persona: list[list[tuple[datetime, datetime]]] = []
+    for miembro in miembros:
+        propias = [fila for fila in filas if fila["usuario_id"] == miembro["usuario_id"]]
+        por_persona.append(_bloques_de_disponibilidad(propias, semana))
+    bloques = bloques_comunes(por_persona)
+
+    desde = datetime.combine(semana, time.min)
+    hasta = desde + timedelta(days=7)
+    con_agenda = [miembro["usuario_id"] for miembro in miembros if miembro.get("rol") != "area"]
+    ocupados = _rangos_de(cursor, "ausencias", ids, desde, hasta)
+    ocupados.extend(_rangos_de(cursor, "turnos", con_agenda, desde, hasta))
     cursor.execute(
         """
         SELECT fecha_inicio, fecha_fin
@@ -172,52 +253,30 @@ def _huecos_grupo(cursor, grupo_id: int, semana: date, ahora: datetime) -> list[
           AND fecha_inicio < %s
           AND fecha_fin > %s
         """,
-        (grupo_id, fin_semana, semana),
+        (grupo_id, hasta, desde),
     )
-    ocupados = [
-        (row["fecha_inicio"], row["fecha_fin"])
-        for row in cursor.fetchall()
-        if row.get("fecha_inicio") and row.get("fecha_fin")
-    ]
-    return huecos_libres(bloques, ocupados, ahora, 30)
+    ocupados.extend(_intervalos(cursor.fetchall()))
+    return huecos_en_grilla(bloques, ocupados, ahora, PASO_GRUPO_MINUTOS, ANCLA_GRUPO)
 
 
 def _huecos_profesional(
-    cursor, usuario_id: int, duracion: int, semana: date, ahora: datetime
+    cursor, usuario_id: int, duracion: int, semana: date, ahora: datetime, rol: str | None
 ) -> list[datetime]:
-    paso = timedelta(minutes=duracion or 30)
-    limite = limite_horario(ahora)
-    inicios: list[datetime] = []
-
-    for offset in range(7):
-        dia = semana + timedelta(days=offset)
-        dia_es = _DIAS_ES[dia.weekday()]
-        cursor.execute(
-            """
-            SELECT hora_inicio, hora_fin
-            FROM disponibilidades
-            WHERE usuario_id = %s
-              AND dia_semana = %s
-              AND activo = 1
-            """,
-            (usuario_id, dia_es),
-        )
-        for fila in cursor.fetchall():
-            bloque_inicio = _combinar_fecha_hora(dia, fila["hora_inicio"])
-            bloque_fin = _combinar_fecha_hora(dia, fila["hora_fin"])
-            inicio = bloque_inicio
-            while inicio + paso <= bloque_fin:
-                fin_turno = inicio + paso
-                if inicio >= ahora and fin_turno <= limite:
-                    if medico_disponible(
-                        usuario_id,
-                        inicio.isoformat(sep="T"),
-                        fin_turno.isoformat(sep="T"),
-                    ):
-                        inicios.append(inicio)
-                inicio += paso
-
-    return sorted(set(inicios))
+    cursor.execute(
+        """
+        SELECT dia_semana, hora_inicio, hora_fin
+        FROM disponibilidades
+        WHERE usuario_id = %s AND activo = 1
+        """,
+        (usuario_id,),
+    )
+    bloques = _bloques_de_disponibilidad(cursor.fetchall(), semana)
+    desde = datetime.combine(semana, time.min)
+    hasta = desde + timedelta(days=7)
+    ocupados = _rangos_de(cursor, "ausencias", [usuario_id], desde, hasta)
+    if rol != "area":
+        ocupados.extend(_rangos_de(cursor, "turnos", [usuario_id], desde, hasta))
+    return huecos_en_grilla(bloques, ocupados, ahora, int(duracion or 30), ANCLA_PROFESIONAL)
 
 
 def _calcular_huecos(cursor, esp: dict, semana: date, ahora: datetime | None = None) -> list[datetime]:
@@ -228,7 +287,12 @@ def _calcular_huecos(cursor, esp: dict, semana: date, ahora: datetime | None = N
     if esp.get("destino_tipo") == "grupo":
         return _huecos_grupo(cursor, destino["id"], semana, ahora)
     return _huecos_profesional(
-        cursor, destino["id"], int(destino.get("duracion_turno") or 30), semana, ahora
+        cursor,
+        destino["id"],
+        int(destino.get("duracion_turno") or 30),
+        semana,
+        ahora,
+        destino.get("rol"),
     )
 
 
@@ -306,7 +370,7 @@ def consultar_identidad():
         )
         paciente = cursor.fetchone()
         if not paciente:
-            return jsonify({"existe": False, "faltantes": list(CAMPOS_INGRESO)})
+            return jsonify({"existe": False, "faltantes": list(campos_formulario_nuevo())})
 
         return jsonify(
             {
@@ -507,7 +571,7 @@ def confirmar_identidad():
         else:
             ingress, error = _payload_ingreso(
                 data,
-                faltantes_ingreso(paciente) if paciente else None,
+                faltantes_ingreso(paciente) if paciente else campos_formulario_nuevo(),
             )
             if error:
                 return jsonify({"error": error}), 400
@@ -541,7 +605,7 @@ def confirmar_identidad():
                         apellido,
                         ingress["fecha_nacimiento"],
                         ingress["sexo"],
-                        ingress["celular"],
+                        ingress.get("telefono_o_celular") or ingress.get("celular"),
                         ingress["email"],
                         ingress["direccion"],
                         ingress["codigo_postal"],
@@ -580,14 +644,14 @@ def confirmar_identidad():
             apellido = paciente.get("apellido")
             actualizaciones = []
             valores = []
-            for campo in CAMPOS_INGRESO:
-                if _texto_vacio(paciente.get(campo)):
-                    valor = ingress[campo]
-                    if campo in ("nombre", "apellido") and isinstance(valor, str):
-                        valor = valor.strip().upper()
-                    actualizaciones.append(f"{campo} = %s")
-                    valores.append(valor)
-                    paciente[campo] = valor
+            for campo in faltantes_ingreso(paciente):
+                valor = ingress[campo]
+                columna = "celular" if campo == "telefono_o_celular" else campo
+                if columna in ("nombre", "apellido") and isinstance(valor, str):
+                    valor = valor.strip().upper()
+                actualizaciones.append(f"{columna} = %s")
+                valores.append(valor)
+                paciente[columna] = valor
             if actualizaciones:
                 valores.append(paciente_id)
                 cursor.execute(
@@ -667,6 +731,26 @@ def _cargar_solicitud(cursor, solicitud_id: int):
     return cursor.fetchone()
 
 
+def _iso(valor):
+    if valor is None:
+        return None
+    if hasattr(valor, "isoformat"):
+        return valor.isoformat(sep=" ")
+    return str(valor)
+
+
+def _respuestas_dict(raw) -> dict:
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        respuestas = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return respuestas if isinstance(respuestas, dict) else {}
+
+
 def _motivo_guardado(solicitud: dict) -> str:
     raw = solicitud.get("respuestas_json")
     if not raw:
@@ -691,7 +775,8 @@ def listar_solicitudes():
             SELECT s.id, s.paciente_id, s.especialidad_codigo, s.estado,
                    s.horario_preferido_inicio, s.horario_preferido_fin,
                    s.turno_id, s.turno_grupal_id, s.respuestas_json,
-                   p.nombre, p.apellido, p.dni, p.nro_hc
+                   p.nombre, p.apellido, p.dni, p.nro_hc, p.celular, p.telefono,
+                   p.email, p.direccion, p.codigo_postal, p.cobertura, p.nro_certificado
             FROM solicitudes_atencion s
             JOIN pacientes p ON p.id = s.paciente_id
             ORDER BY s.id DESC
@@ -700,6 +785,7 @@ def listar_solicitudes():
         filas = []
         for row in cursor.fetchall():
             esp = especialidad_por_codigo(row.get("especialidad_codigo") or "")
+            respuestas = _respuestas_dict(row.get("respuestas_json"))
             filas.append(
                 {
                     "id": row["id"],
@@ -708,17 +794,69 @@ def listar_solicitudes():
                     "apellido": row.get("apellido"),
                     "dni": row.get("dni"),
                     "nro_hc": row.get("nro_hc"),
+                    "celular": row.get("celular"),
+                    "telefono": row.get("telefono"),
+                    "email": row.get("email"),
+                    "direccion": row.get("direccion"),
+                    "codigo_postal": row.get("codigo_postal"),
+                    "cobertura": row.get("cobertura"),
+                    "nro_certificado": row.get("nro_certificado"),
                     "especialidad_codigo": row.get("especialidad_codigo"),
                     "especialidad": esp["nombre"] if esp else None,
+                    "destino": esp["destino_nombre"] if esp else None,
                     "estado": row["estado"],
-                    "horario_preferido_inicio": row.get("horario_preferido_inicio"),
-                    "horario_preferido_fin": row.get("horario_preferido_fin"),
+                    "horario_preferido_inicio": _iso(row.get("horario_preferido_inicio")),
+                    "horario_preferido_fin": _iso(row.get("horario_preferido_fin")),
                     "turno_id": row.get("turno_id"),
                     "turno_grupal_id": row.get("turno_grupal_id"),
-                    "respuestas_json": row.get("respuestas_json"),
+                    "respuestas": respuestas,
+                    "archivos": [],
                 }
             )
+        if filas:
+            cursor.execute(
+                """
+                SELECT id, solicitud_id, campo, nombre_original
+                FROM solicitud_atencion_archivos
+                WHERE solicitud_id IN ({})
+                """.format(",".join(["%s"] * len(filas))),
+                tuple(item["id"] for item in filas),
+            )
+            por_solicitud = {item["id"]: item for item in filas}
+            for archivo in cursor.fetchall():
+                por_solicitud[archivo["solicitud_id"]]["archivos"].append(
+                    {
+                        "id": archivo["id"],
+                        "campo": archivo["campo"],
+                        "nombre_original": archivo["nombre_original"],
+                    }
+                )
         return jsonify(filas)
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@bp_atenciones.route("/api/atenciones/archivos/<int:archivo_id>", methods=["GET"])
+@login_required
+@requiere_rol(*_ROLES_BANDEJA)
+def descargar_archivo_solicitud(archivo_id: int):
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT nombre_original, ruta
+            FROM solicitud_atencion_archivos
+            WHERE id = %s
+            LIMIT 1
+            """,
+            (archivo_id,),
+        )
+        archivo = cursor.fetchone()
+        if not archivo or not os.path.isfile(archivo["ruta"]):
+            return jsonify({"error": "Archivo no encontrado"}), 404
+        return send_file(archivo["ruta"], as_attachment=True, download_name=archivo["nombre_original"])
     finally:
         cursor.close()
         conn.close()

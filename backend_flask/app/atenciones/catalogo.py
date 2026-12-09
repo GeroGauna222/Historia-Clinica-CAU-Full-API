@@ -128,12 +128,20 @@ def especialidad_por_codigo(codigo: str) -> dict | None:
 def faltantes_ingreso(paciente: dict) -> list[str]:
     faltan: list[str] = []
     for campo in CAMPOS_INGRESO:
+        if campo == "celular":
+            continue
         valor = paciente.get(campo)
         if valor is None:
             faltan.append(campo)
         elif isinstance(valor, str) and not valor.strip():
             faltan.append(campo)
+    if _texto_vacio(paciente.get("telefono")) and _texto_vacio(paciente.get("celular")):
+        faltan.append("telefono_o_celular")
     return faltan
+
+
+def campos_formulario_nuevo() -> tuple[str, ...]:
+    return tuple("telefono_o_celular" if campo == "celular" else campo for campo in CAMPOS_INGRESO)
 
 
 def validar_respuestas(

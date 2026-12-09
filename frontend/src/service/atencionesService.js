@@ -37,5 +37,8 @@ export default {
     },
     agendar(id, horarioInicio) {
         return api.post(`/atenciones/solicitudes/${id}/agenda`, { horario_inicio: horarioInicio });
+    },
+    descargarArchivo(id) {
+        return api.get(`/atenciones/archivos/${id}`, { responseType: 'blob' });
     }
 };
