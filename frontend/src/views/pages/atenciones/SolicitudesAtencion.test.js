@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import PrimeVue from 'primevue/config';
 
 vi.mock('@/service/atencionesService', () => ({
     default: {
@@ -26,7 +27,9 @@ const solicitudPendiente = {
     dni: '30111001',
     especialidad: 'Traumatología',
     especialidad_codigo: 'traumatologia',
-    estado: 'pendiente'
+    estado: 'pendiente',
+    respuestas: { motivo: 'Dolor de rodilla' },
+    archivos: []
 };
 
 describe('SolicitudesAtencion', () => {
@@ -37,14 +40,16 @@ describe('SolicitudesAtencion', () => {
     });
 
     it('abre la solicitud en un dialogo centrado', async () => {
-        const wrapper = mount(SolicitudesAtencion, { global: { stubs: { Dialog: DialogStub } } });
+        const wrapper = mount(SolicitudesAtencion, { global: { plugins: [PrimeVue], stubs: { Dialog: DialogStub } } });
         await flushPromises();
         await wrapper.get('[data-testid="fila-solicitud-1"]').trigger('click');
         expect(wrapper.get('[data-testid="dialogo-solicitud"]').isVisible()).toBe(true);
+        expect(wrapper.text()).toContain('Dolor de rodilla');
+        expect(wrapper.text()).toContain('Motivo');
     });
 
     it('agendar manda el horario elegido', async () => {
-        const wrapper = mount(SolicitudesAtencion, { global: { stubs: { Dialog: DialogStub } } });
+        const wrapper = mount(SolicitudesAtencion, { global: { plugins: [PrimeVue], stubs: { Dialog: DialogStub } } });
         await flushPromises();
         await wrapper.get('[data-testid="fila-solicitud-1"]').trigger('click');
         await wrapper.get('[data-testid="btn-agendar"]').trigger('click');
@@ -57,7 +62,7 @@ describe('SolicitudesAtencion', () => {
         atencionesService.listar.mockResolvedValue({
             data: [{ ...solicitudPendiente, especialidad: null, especialidad_codigo: null }]
         });
-        const wrapper = mount(SolicitudesAtencion, { global: { stubs: { Dialog: DialogStub } } });
+        const wrapper = mount(SolicitudesAtencion, { global: { plugins: [PrimeVue], stubs: { Dialog: DialogStub } } });
         await flushPromises();
         await wrapper.get('[data-testid="fila-solicitud-1"]').trigger('click');
         expect(wrapper.get('[data-testid="btn-agendar"]').attributes('disabled')).toBeDefined();
