@@ -63,7 +63,8 @@ const filtro = reactive({
     fecha_desde: '',
     fecha_hasta: '',
     busqueda: '',
-    practica_id: ''
+    practica_id: '',
+    orden: 'fecha'
 });
 
 // Selección múltiple en tabla
@@ -225,7 +226,17 @@ function construirParamsFiltro() {
     }
     if (filtro.busqueda.trim()) params.busqueda = filtro.busqueda.trim();
     if (filtro.practica_id) params.practica_id = filtro.practica_id;
+    if (filtro.orden) params.orden = filtro.orden;
     return params;
+}
+
+function importeVisible(reg) {
+    if (reg.importe_facturado !== undefined && reg.importe_facturado !== null) return reg.importe_facturado;
+    return reg.importe;
+}
+
+function muestraIvaReducido(reg) {
+    return financiadorActivo.value === 'swiss_medical' && reg.iva === 'ADHERENTE' && !reg.es_asistencia_adicional;
 }
 
 async function cargarCatalogos() {
@@ -798,6 +809,7 @@ onMounted(async () => {
                         <option value="OBLIGATORIO">OBLIG.</option>
                         <option value="ADHERENTE">ADH.</option>
                     </select>
+                    <p v-if="formCarga.iva === 'ADHERENTE'" class="mt-1 text-[10px] leading-tight text-amber-700 dark:text-amber-400">El listado y la planilla suman IVA reducido del 10,5%.</p>
                 </div>
 
                 <!-- CUD -->
@@ -832,6 +844,7 @@ onMounted(async () => {
                 <div class="md:col-span-3">
                     <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"> {{ financiadorActivo === 'medicus' ? 'Honorarios ($)' : 'Importe ($)' }} <span class="text-red-500">*</span> </label>
                     <InputText v-model="formCarga.importe" type="number" step="0.01" placeholder="0.00" class="w-full font-mono" />
+                    <p v-if="financiadorActivo === 'swiss_medical'" class="mt-1 text-[10px] leading-tight text-slate-500">Valor de catálogo. En adherentes se le suma el 10,5% al exportar y en el listado.</p>
                 </div>
 
                 <!-- Datos de Prestador / Efector (Medicus) -->
@@ -947,6 +960,18 @@ onMounted(async () => {
                         <InputText v-model="filtro.busqueda" placeholder="Paciente, afiliado o autorización..." class="h-10 text-sm" @keyup.enter="cargarRegistros" />
                     </div>
 
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Ordenar por</label>
+                        <select v-model="filtro.orden" @change="cargarRegistros" class="p-inputtext p-component h-10 text-sm">
+                            <option value="fecha">Fecha (más antigua primero)</option>
+                            <option value="fecha_desc">Fecha (más reciente primero)</option>
+                            <option value="paciente">Paciente (A-Z)</option>
+                            <option value="afiliado">N° de afiliado</option>
+                            <option value="practica">Práctica / código</option>
+                            <option value="importe">Importe (mayor a menor)</option>
+                        </select>
+                    </div>
+
                     <Button icon="pi pi-search" label="Filtrar" size="small" severity="secondary" @click="cargarRegistros" />
                 </div>
 
@@ -971,7 +996,7 @@ onMounted(async () => {
                     <Button v-if="registros.length > 0" label="Actualizar importes del período según catálogo actual" icon="pi pi-sync" severity="secondary" size="small" text @click="recalcularPreciosDelPeriodo" />
                 </div>
                 <div class="text-xs text-slate-500">
-                    Al hacer clic en <strong>Exportar CSV</strong> o <strong>Exportar Excel</strong> se descargarán las <strong>{{ registros.length }}</strong> entradas filtradas.
+                    Al hacer clic en <strong>Exportar CSV</strong> o <strong>Exportar Excel</strong> se descargarán las <strong>{{ registros.length }}</strong> entradas filtradas, en el orden elegido.
                 </div>
             </div>
 
@@ -1037,7 +1062,10 @@ onMounted(async () => {
                             </td>
                             <td class="p-3 text-right font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                                 <span v-if="reg.es_asistencia_adicional" class="font-mono font-bold text-amber-600 text-base" title="Asistencia de módulo (*)">*</span>
-                                <span v-else>$ {{ formatearMoneda(reg.importe) }}</span>
+                                <span v-else>
+                                    $ {{ formatearMoneda(importeVisible(reg)) }}
+                                    <span v-if="muestraIvaReducido(reg)" class="block text-[10px] font-normal text-amber-700 dark:text-amber-400">incluye IVA 10,5%</span>
+                                </span>
                             </td>
                             <td class="p-3 text-right whitespace-nowrap">
                                 <Button icon="pi pi-copy" text rounded size="small" severity="secondary" title="Copiar paciente y práctica para otra fecha" @click="precargarDesdeFila(reg)" />
@@ -1088,6 +1116,9 @@ onMounted(async () => {
                 <div>
                     <label class="block text-xs font-semibold mb-1">Importe / Honorarios ($)</label>
                     <InputText v-model="editRegistroForm.importe" type="number" step="0.01" class="w-full font-mono" />
+                    <p v-if="financiadorActivo === 'swiss_medical' && editRegistroForm.iva === 'ADHERENTE' && !editRegistroForm.es_asistencia_adicional" class="mt-1 text-[10px] leading-tight text-amber-700">
+                        Valor de catálogo. El listado y la planilla muestran este importe más el 10,5%.
+                    </p>
                 </div>
                 <div>
                     <label class="block text-xs font-semibold mb-1">N° Autorización / ID Conectividad</label>

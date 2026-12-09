@@ -349,6 +349,73 @@ def _normalize_iva(value):
     return "OBLIGATORIO"
 
 
+# IVA reducido vigente para afiliados adherentes de Swiss Medical.
+IVA_REDUCIDO_ADHERENTE = Decimal("0.105")
+
+ORDENES_REGISTROS = ("fecha", "fecha_desc", "paciente", "afiliado", "practica", "importe")
+
+
+def _es_asistencia_adicional(row):
+    return bool(row.get("es_asistencia_adicional"))
+
+
+def _importe_facturado(row):
+    """Importe que se muestra y se exporta.
+
+    El catálogo guarda el valor neto. En Swiss Medical, los adherentes
+    suman IVA reducido (10,5%) sobre ese valor. Las asistencias de módulo
+    se exportan como «*» y no suman importe.
+    """
+    if _es_asistencia_adicional(row):
+        return Decimal("0.00")
+    base = Decimal(str(row.get("importe") or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    financiador = (row.get("financiador") or "").strip().lower()
+    if financiador == "swiss_medical" and _normalize_iva(row.get("iva")) == "ADHERENTE":
+        return (base * (Decimal("1") + IVA_REDUCIDO_ADHERENTE)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return base
+
+
+def _fecha_orden(row):
+    value = row.get("fecha_realizacion")
+    if hasattr(value, "strftime"):
+        return value.strftime("%Y-%m-%d")
+    return str(value or "")
+
+
+def _ordenar_registros(rows, orden):
+    clave = (orden or "fecha").strip().lower()
+    if clave not in ORDENES_REGISTROS:
+        clave = "fecha"
+    items = list(rows)
+
+    def ident(row):
+        try:
+            return int(row.get("id") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    if clave == "fecha_desc":
+        items.sort(key=lambda row: (_fecha_orden(row), ident(row)), reverse=True)
+    elif clave == "paciente":
+        items.sort(key=lambda row: ((row.get("paciente_nombre") or "").casefold(), _fecha_orden(row), ident(row)))
+    elif clave == "afiliado":
+        items.sort(key=lambda row: (str(row.get("nro_afiliado") or ""), _fecha_orden(row), ident(row)))
+    elif clave == "practica":
+        items.sort(
+            key=lambda row: (
+                str(row.get("practica_codigo") or ""),
+                (row.get("practica_descripcion") or "").casefold(),
+                _fecha_orden(row),
+                ident(row),
+            )
+        )
+    elif clave == "importe":
+        items.sort(key=lambda row: (_importe_facturado(row), _fecha_orden(row), ident(row)), reverse=True)
+    else:
+        items.sort(key=lambda row: (_fecha_orden(row), ident(row)))
+    return items
+
+
 def _format_date_ar(value):
     if not value:
         return ""
@@ -422,6 +489,7 @@ def _serialize_registro(row):
         "practica_codigo": row.get("practica_codigo") or "",
         "practica_descripcion": row.get("practica_descripcion") or "",
         "importe": float(row["importe"]) if row.get("importe") is not None else 0.0,
+        "importe_facturado": float(_importe_facturado(row)),
         "gastos": float(row["gastos"]) if row.get("gastos") is not None else None,
         "autorizacion": row.get("autorizacion") or "",
         "prestador_id": row.get("prestador_id"),
@@ -941,10 +1009,10 @@ def listar_registros():
             """,
             tuple(params),
         )
-        rows = cursor.fetchall()
+        rows = _ordenar_registros(cursor.fetchall(), request.args.get("orden"))
         registros = [_serialize_registro(r) for r in rows]
 
-        total_importe = sum((Decimal(str(r["importe"] or 0)) for r in rows if not r.get("es_asistencia_adicional")), Decimal("0.00"))
+        total_importe = sum((_importe_facturado(r) for r in rows), Decimal("0.00"))
         total_sesiones = sum((int(r.get("cantidad") or 1) for r in rows), 0)
 
         return jsonify({
@@ -1597,14 +1665,14 @@ def _build_export_matrix(financiador, registros, periodo_label, subtipo=None, pr
 
         registros_con_cat = [(r, obtener_cat(r)) for r in registros]
 
+        def valor_swiss(r):
+            if _es_asistencia_adicional(r):
+                return ("*", "str")
+            return (float(_importe_facturado(r)), "num")
+
         def armar_fila_prestaciones(r):
             fecha_str = _format_date_ar(r.get("fecha_realizacion"))
-            es_adic = bool(r.get("es_asistencia_adicional"))
-            if es_adic:
-                val_cell = ("*", "str")
-            else:
-                imp_num = float(Decimal(str(r.get("importe") or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-                val_cell = (imp_num, "num")
+            val_cell = valor_swiss(r)
 
             return [
                 (fecha_str or "", "str"),
@@ -1621,12 +1689,7 @@ def _build_export_matrix(financiador, registros, periodo_label, subtipo=None, pr
 
         def armar_fila_general(r):
             fecha_str = _format_date_ar(r.get("fecha_realizacion"))
-            es_adic = bool(r.get("es_asistencia_adicional"))
-            if es_adic:
-                val_cell = ("*", "str")
-            else:
-                imp_num = float(Decimal(str(r.get("importe") or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-                val_cell = (imp_num, "num")
+            val_cell = valor_swiss(r)
 
             return [
                 (fecha_str or "", "str"),
@@ -1861,7 +1924,7 @@ def exportar_facturacion():
             """,
             tuple(params),
         )
-        rows = cursor.fetchall()
+        rows = _ordenar_registros(cursor.fetchall(), request.args.get("orden"))
         registros = [_serialize_registro(r) for r in rows]
         periodo_label = _format_periodo_label(request.args)
         subtipo = (request.args.get("subtipo") or "").strip().lower() or None
