@@ -13,13 +13,13 @@ La ruta `/atenciones` no pide sesión. El formulario va en este orden:
 1. **DNI.** La persona lo escribe.
 2. **Datos de ingreso, solo si faltan.** Si el DNI ya es un paciente, el formulario muestra nombre y apellido. Si a la ficha le falta algún dato de ingreso, pide solo esos. Si está completa, sigue. Si el DNI no existe, pide los datos de ingreso.
 3. **Especialidad.** Una por envío. La lista es fija y está definida en el sistema.
-4. **Datos de esa especialidad.** Al final, la persona elige un hueco libre del destino fijo de esa especialidad, y lee que ese horario todavía no está tomado.
+4. **Datos de esa especialidad.** La persona puede indicar un hueco libre del destino fijo de la especialidad o enviar la solicitud sin preferencia de horario.
 
 La elección del horario muestra primero los huecos libres que quedan en la semana en curso, desde hoy. Una flecha abre la semana siguiente y otra vuelve a la anterior. No se ofrece un horario posterior a cuatro semanas contadas desde hoy. El equipo usa la misma regla cuando elige otro horario.
 
 Al confirmar la identidad se crea o se actualiza la ficha, y queda abierta una solicitud pendiente. Si la persona cierra ahí, el paciente ya existe y la solicitud queda a medias, sin especialidad.
 
-Enviar la especialidad completa la solicitud y no crea el turno. El hueco elegido no se reserva: sigue libre para el resto.
+Enviar la especialidad completa la solicitud sin crear el turno. Si se eligió un hueco, sigue disponible para el resto. La confirmación indica que el equipo se comunicará por correo electrónico o WhatsApp para continuar.
 
 En esa misma página puede pedir otra especialidad sin volver a escribir el DNI. Eso abre otra solicitud. Si cierra o recarga, la próxima vez escribe el DNI de nuevo. Si ya es paciente y la ficha está completa, ve su nombre y sigue, sin cargar otra vez los datos de ingreso.
 
@@ -32,7 +32,7 @@ Estados: pendiente, contactada, agendada, descartada.
 - Sin especialidad, el equipo puede contactarla o descartarla. No puede agendarla: el destino depende de la especialidad.
 - Contactar la pasa a contactada y no crea un turno. Vale desde pendiente.
 - Descartar la cierra. Vale desde pendiente o contactada.
-- Agendar vale desde pendiente o contactada, y solo si hay especialidad. Si el horario preferido sigue libre, el equipo puede confirmarlo. Si no, elige otro hueco libre del mismo destino. Esa acción crea el turno en la agenda que corresponde, con el paciente ya elegido, deja la solicitud agendada y la liga a ese turno.
+- Agendar vale desde pendiente o contactada, y solo si hay especialidad. El equipo puede confirmar el horario preferido si sigue libre o elegir un hueco libre del mismo destino cuando haga falta. Esa acción crea el turno en la agenda que corresponde, con el paciente ya elegido, deja la solicitud agendada y la liga a ese turno.
 - Una solicitud agendada o descartada no se agenda, no se contacta y no se descarta de nuevo.
 
 ## Qué se guarda
@@ -49,7 +49,7 @@ Al confirmar la identidad:
 
 Consultar un DNI devuelve nombre, apellido y qué datos de ingreso faltan. No devuelve la historia clínica.
 
-Al enviar, el horario preferido tiene que seguir libre. Si se ocupó mientras la persona completaba el formulario, se le pide otro. Al agendar, el sistema lo vuelve a comprobar con las reglas de disponibilidad y superposición de la agenda. Si ya no está libre, el equipo elige otro hueco libre.
+Al enviar con una preferencia, ese horario tiene que seguir libre. Si se ocupó mientras la persona completaba el formulario, puede elegir otro o enviar sin preferencia. Al agendar, el sistema vuelve a comprobar el hueco elegido con las reglas de disponibilidad y superposición de la agenda.
 
 Si dos personas confirman a la vez un DNI nuevo, una ficha se crea y la otra pasa a ver el nombre de la ficha que quedó.
 
@@ -58,9 +58,9 @@ Si dos personas confirman a la vez un DNI nuevo, una ficha se crea y la otra pas
 - Un DNI nuevo pide los datos de ingreso, crea la ficha con el siguiente número de historia y abre una solicitud pendiente sin especialidad.
 - Un DNI existente muestra nombre y apellido. Si falta un dato de ingreso, pide solo ese. Si la ficha está completa, sigue.
 - Confirmar la identidad reutiliza la solicitud abierta que todavía no tiene especialidad.
-- Completar la especialidad, sus datos y un hueco libre llena esa solicitud y no crea el turno.
+- Completar la especialidad y sus datos permite enviar la solicitud con un hueco libre o sin preferencia. El envío no crea el turno.
 - Pedir otra especialidad en la misma página abre otra solicitud. Cerrar o recargar obliga a escribir el DNI de nuevo.
-- Si el hueco se ocupó antes de enviar, el formulario pide otro. Elegirlo no lo reserva.
+- Si el hueco se ocupó antes de enviar, el formulario permite elegir otro o enviar sin preferencia. Elegirlo no lo reserva.
 - Sin especialidad, el equipo puede contactar o descartar, y no puede agendar.
 - Contactar no crea un turno. Agendar crea el turno en el destino fijo, liga la solicitud y la deja agendada. Si el horario preferido ya no está libre, hay que elegir otro hueco libre.
 - Una solicitud agendada o descartada no se agenda, no se contacta y no se descarta de nuevo.

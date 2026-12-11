@@ -268,6 +268,33 @@ def test_enviar_kinesiologia_sin_orden_no_crea_turno(client, monkeypatch):
     )
 
 
+def test_enviar_sin_preferencia_guarda_horario_nulo(client, monkeypatch):
+    _patch_visita_token(monkeypatch)
+    fake_cursor = FakeCursor(
+        fetchone_results=[
+            {
+                "id": 8,
+                "paciente_id": 1,
+                "especialidad_codigo": None,
+                "estado": "pendiente",
+            },
+        ],
+    )
+    fake_connection = FakeConnection(fake_cursor)
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: fake_connection)
+
+    response = client.post(
+        "/api/atenciones/solicitudes/8",
+        data={"especialidad_codigo": "kinesiologia", "respuestas": '{"orden_medica":"no"}'},
+        headers={"X-Atencion-Visita": "token-plano"},
+    )
+
+    assert response.status_code == 200
+    update, = [params for query, params in fake_cursor.executed if "update solicitudes_atencion" in query.lower()]
+    assert update == ("kinesiologia", '{"orden_medica": "no"}', None, None, 8)
+    assert not any("insert into turnos" in query.lower() for query, _ in fake_cursor.executed)
+
+
 def _agenda_grupo_viernes():
     return [
         [{"usuario_id": 1, "rol": "director"}],

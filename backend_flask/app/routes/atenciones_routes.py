@@ -492,21 +492,24 @@ def enviar_solicitud_especialidad(solicitud_id: int):
         if error_validacion:
             return jsonify({"error": error_validacion}), 400
 
+        horario_preferido_inicio = None
+        horario_preferido_fin = None
         horario_raw = respuestas.get("horario_inicio")
-        if not horario_raw:
-            return jsonify({"error": "horario_inicio es obligatorio"}), 400
-        try:
-            horario_inicio = datetime.fromisoformat(str(horario_raw))
-        except ValueError:
-            return jsonify({"error": "horario_inicio inválido"}), 400
+        if horario_raw not in (None, ""):
+            try:
+                horario_inicio = datetime.fromisoformat(str(horario_raw))
+            except ValueError:
+                return jsonify({"error": "horario_inicio inválido"}), 400
 
-        semana = semana_de(horario_inicio.date())
-        huecos = _calcular_huecos(cursor, esp, semana, horario_inicio)
-        if not _horario_en_huecos(huecos, horario_inicio.replace(second=0, microsecond=0)):
-            return jsonify({"error": "El horario elegido ya no está disponible"}), 409
+            semana = semana_de(horario_inicio.date())
+            huecos = _calcular_huecos(cursor, esp, semana, horario_inicio)
+            if not _horario_en_huecos(huecos, horario_inicio.replace(second=0, microsecond=0)):
+                return jsonify({"error": "El horario elegido ya no está disponible"}), 409
 
-        duracion = _duracion_turno_especialidad(cursor, esp)
-        horario_fin = horario_inicio + timedelta(minutes=duracion)
+            duracion = _duracion_turno_especialidad(cursor, esp)
+            horario_fin = horario_inicio + timedelta(minutes=duracion)
+            horario_preferido_inicio = horario_inicio.strftime("%Y-%m-%d %H:%M:%S")
+            horario_preferido_fin = horario_fin.strftime("%Y-%m-%d %H:%M:%S")
 
         archivos_subidos = {
             campo: request.files.get(campo) for campo in _CAMPOS_ARCHIVO if campo in request.files
@@ -528,8 +531,8 @@ def enviar_solicitud_especialidad(solicitud_id: int):
             (
                 codigo,
                 json.dumps(respuestas, ensure_ascii=False),
-                horario_inicio.strftime("%Y-%m-%d %H:%M:%S"),
-                horario_fin.strftime("%Y-%m-%d %H:%M:%S"),
+                horario_preferido_inicio,
+                horario_preferido_fin,
                 solicitud_id,
             ),
         )
