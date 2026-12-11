@@ -55,6 +55,9 @@ const huecos = ref([]);
 const semanaAgenda = ref(lunesIso(new Date()));
 const mostrandoAgenda = ref(false);
 const aviso = ref('');
+const errorAgenda = ref('');
+const agendando = ref(false);
+const puedeAgendar = computed(() => Boolean(seleccion.value?.especialidad_codigo && ['pendiente', 'contactada'].includes(seleccion.value.estado)));
 
 const ficha = computed(() => {
     const item = seleccion.value;
@@ -159,6 +162,7 @@ function abrir(item) {
     mostrandoAgenda.value = false;
     semanaAgenda.value = lunesIso(new Date());
     aviso.value = '';
+    errorAgenda.value = '';
     abierta.value = true;
 }
 
@@ -176,9 +180,14 @@ async function descartar() {
 }
 
 async function mostrarHuecos() {
-    const respuesta = await atencionesService.listarHuecos(seleccion.value.especialidad_codigo, semanaAgenda.value);
-    huecos.value = respuesta.data;
-    mostrandoAgenda.value = true;
+    huecos.value = [];
+    try {
+        const respuesta = await atencionesService.listarHuecos(seleccion.value.especialidad_codigo, semanaAgenda.value);
+        huecos.value = respuesta.data;
+        mostrandoAgenda.value = true;
+    } catch {
+        errorAgenda.value = 'No se pudieron actualizar los horarios.';
+    }
 }
 
 async function moverSemana(dias) {
@@ -189,11 +198,31 @@ async function moverSemana(dias) {
 }
 
 async function agendar(horario) {
-    const respuesta = await atencionesService.agendar(seleccion.value.id, horario);
-    aviso.value = 'Turno creado y ligado a esta solicitud.';
-    seleccion.value = { ...seleccion.value, estado: respuesta.data.estado, turno_id: respuesta.data.turno_id };
-    mostrandoAgenda.value = false;
-    await cargar();
+    if (agendando.value || !puedeAgendar.value) return;
+    const id = seleccion.value.id;
+    agendando.value = true;
+    errorAgenda.value = '';
+    try {
+        const respuesta = await atencionesService.agendar(id, horario);
+        if (seleccion.value?.id === id) {
+            aviso.value = 'Turno creado y ligado a esta solicitud.';
+            seleccion.value = { ...seleccion.value, ...respuesta.data };
+            mostrandoAgenda.value = false;
+        }
+        await cargar();
+    } catch (fallo) {
+        if (seleccion.value?.id !== id) return;
+        errorAgenda.value = fallo.response?.data?.error || 'No se pudo agendar la solicitud.';
+        if (fallo.response?.status === 409) {
+            await cargar();
+            if (seleccion.value?.id !== id) return;
+            seleccion.value = solicitudes.value.find((item) => item.id === id) || seleccion.value;
+            if (puedeAgendar.value) await mostrarHuecos();
+            else mostrandoAgenda.value = false;
+        }
+    } finally {
+        agendando.value = false;
+    }
 }
 </script>
 
@@ -312,6 +341,9 @@ async function agendar(horario) {
                     </div>
                 </section>
                 <p v-if="aviso" class="rounded-lg border border-status-presente-border bg-status-presente-bg p-3 text-sm text-status-presente-fg" role="status">{{ aviso }}</p>
+                <p v-if="errorAgenda" class="rounded-lg border border-status-sin-aviso-border bg-status-sin-aviso-bg p-3 text-sm text-status-sin-aviso-fg" role="alert">
+                    {{ errorAgenda }}
+                </p>
                 <AgendaHuecos
                     v-if="mostrandoAgenda"
                     :huecos="huecos"
@@ -326,7 +358,7 @@ async function agendar(horario) {
             <template #footer>
                 <Button type="button" label="Contactar" severity="secondary" outlined :disabled="!seleccion || seleccion.estado !== 'pendiente'" @click="contactar" />
                 <Button type="button" label="Descartar" severity="danger" outlined :disabled="!seleccion || !['pendiente', 'contactada'].includes(seleccion.estado)" @click="descartar" />
-                <Button data-testid="btn-agendar" type="button" label="Agendar" :disabled="!seleccion || !seleccion.especialidad_codigo" @click="mostrarHuecos" />
+                <Button data-testid="btn-agendar" type="button" label="Agendar" :disabled="!puedeAgendar || agendando" @click="mostrarHuecos" />
             </template>
         </Dialog>
     </div>

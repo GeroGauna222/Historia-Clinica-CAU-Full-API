@@ -279,9 +279,12 @@ def _huecos_profesional(
     return huecos_en_grilla(bloques, ocupados, ahora, int(duracion or 30), ANCLA_PROFESIONAL)
 
 
-def _calcular_huecos(cursor, esp: dict, semana: date, ahora: datetime | None = None) -> list[datetime]:
+def _calcular_huecos(
+    cursor, esp: dict, semana: date, ahora: datetime | None = None, *, destino: dict | None = None
+) -> list[datetime]:
     ahora = ahora or datetime.now().replace(second=0, microsecond=0)
-    destino = _resolver_destino(cursor, esp)
+    if destino is None:
+        destino = _resolver_destino(cursor, esp)
     if not destino:
         return []
     if esp.get("destino_tipo") == "grupo":
@@ -721,13 +724,13 @@ def confirmar_identidad():
 _ROLES_BANDEJA = ("director", "administrativo")
 
 
-def _cargar_solicitud(cursor, solicitud_id: int):
+def _bloquear_solicitud(cursor, solicitud_id: int):
     cursor.execute(
         """
         SELECT id, paciente_id, especialidad_codigo, estado, respuestas_json
         FROM solicitudes_atencion
         WHERE id = %s
-        LIMIT 1
+        FOR UPDATE
         """,
         (solicitud_id,),
     )
@@ -872,7 +875,7 @@ def contactar_solicitud(solicitud_id: int):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        solicitud = _cargar_solicitud(cursor, solicitud_id)
+        solicitud = _bloquear_solicitud(cursor, solicitud_id)
         if not solicitud:
             return jsonify({"error": "Solicitud no encontrada"}), 404
         if solicitud["estado"] != "pendiente":
@@ -902,7 +905,7 @@ def descartar_solicitud(solicitud_id: int):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        solicitud = _cargar_solicitud(cursor, solicitud_id)
+        solicitud = _bloquear_solicitud(cursor, solicitud_id)
         if not solicitud:
             return jsonify({"error": "Solicitud no encontrada"}), 404
         if solicitud["estado"] not in ("pendiente", "contactada"):
@@ -933,7 +936,9 @@ def agendar_solicitud(solicitud_id: int):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        solicitud = _cargar_solicitud(cursor, solicitud_id)
+        # Availability must see bookings committed while waiting for the agenda lock.
+        conn.start_transaction(isolation_level="READ COMMITTED")
+        solicitud = _bloquear_solicitud(cursor, solicitud_id)
         if not solicitud:
             return jsonify({"error": "Solicitud no encontrada"}), 404
         if not solicitud.get("especialidad_codigo"):
@@ -956,12 +961,26 @@ def agendar_solicitud(solicitud_id: int):
         except ValueError:
             return jsonify({"error": "horario_inicio inválido"}), 400
 
-        huecos = _calcular_huecos(cursor, esp, semana_de(horario_inicio.date()), horario_inicio)
+        es_grupal = esp.get("destino_tipo") == "grupo"
+        if es_grupal:
+            cursor.execute("SELECT id FROM grupos_profesionales WHERE id = %s FOR UPDATE", (destino["id"],))
+        else:
+            cursor.execute(
+                "SELECT id, duracion_turno, rol FROM usuarios WHERE id = %s AND activo = 1 FOR UPDATE",
+                (destino["id"],),
+            )
+        destino = cursor.fetchone()
+        if not destino:
+            return jsonify({"error": "Destino no encontrado"}), 409
+
+        huecos = _calcular_huecos(
+            cursor, esp, semana_de(horario_inicio.date()), horario_inicio, destino=destino
+        )
         if not _horario_en_huecos(huecos, horario_inicio):
             return jsonify({"error": "El horario elegido ya no está disponible"}), 409
 
         motivo = _motivo_guardado(solicitud)
-        if esp.get("destino_tipo") == "grupo":
+        if es_grupal:
             _inicio, fin, _ajuste, err = _alinear_turno_grupal(horario_inicio, None)
             if err:
                 return jsonify({"error": err}), 400

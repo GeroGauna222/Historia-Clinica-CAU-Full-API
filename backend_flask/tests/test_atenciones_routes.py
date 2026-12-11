@@ -1,6 +1,8 @@
 from datetime import datetime
 from io import BytesIO
 
+import pytest
+
 from mysql.connector import IntegrityError
 
 from conftest import FakeConnection, FakeCursor, MockUser, login_as
@@ -460,30 +462,43 @@ def test_contactar_no_crea_turno(client, monkeypatch):
     queries = [query for query, _params in fake_cursor.executed]
     assert response.status_code == 200
     assert response.get_json()["estado"] == "contactada"
+    assert "FOR UPDATE" in queries[0]
     assert not any("insert into turnos" in query.lower() for query in queries)
 
 
-def test_agendar_profesional_liga_el_turno(client, monkeypatch):
+@pytest.mark.parametrize(("especialidad", "tabla_agenda", "tabla_turno", "campo_turno"), [
+    ("traumatologia", "usuarios", "turnos", "turno_id"),
+    ("kinesiologia", "grupos_profesionales", "turnos_grupales", "turno_grupal_id"),
+])
+def test_agendar_bloquea_solicitud_y_agenda_antes_de_validar(client, monkeypatch, especialidad, tabla_agenda, tabla_turno, campo_turno):
     _login_administrativo(client)
     fake_cursor = FakeCursor(
         fetchone_results=[
             {
                 "id": 1,
                 "paciente_id": 4,
-                "especialidad_codigo": "traumatologia",
+                "especialidad_codigo": especialidad,
                 "estado": "pendiente",
                 "respuestas_json": '{"motivo":"control"}',
             },
             {"id": 10, "nombre": "CLAUDIA SINGAL", "duracion_turno": 30},
+            {"id": 10},
         ],
         lastrowid=55,
     )
-    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: FakeConnection(fake_cursor))
-    monkeypatch.setattr(
-        atenciones_routes,
-        "_calcular_huecos",
-        lambda *_args, **_kwargs: [datetime(2026, 12, 4, 9, 0)],
-    )
+    conn = FakeConnection(fake_cursor)
+    monkeypatch.setattr(atenciones_routes, "get_connection", lambda: conn)
+
+    def calcular_huecos(*_args, **_kwargs):
+        assert conn.isolation_level == "READ COMMITTED"
+        assert "FOR UPDATE" in fake_cursor.executed[0][0]
+        consulta, params = fake_cursor.executed[-1]
+        assert f"FROM {tabla_agenda} WHERE id = %s" in consulta
+        assert consulta.endswith("FOR UPDATE")
+        assert params == (10,)
+        return [datetime(2026, 12, 4, 9, 0)]
+
+    monkeypatch.setattr(atenciones_routes, "_calcular_huecos", calcular_huecos)
 
     response = client.post(
         "/api/atenciones/solicitudes/1/agenda",
@@ -493,8 +508,9 @@ def test_agendar_profesional_liga_el_turno(client, monkeypatch):
     body = response.get_json()
     assert response.status_code == 201
     assert body["estado"] == "agendada"
-    assert body["turno_id"] == 55
-    assert any(query.strip().lower().startswith("insert into turnos ") for query in queries)
+    assert body[campo_turno] == 55
+    assert any(query.strip().lower().startswith(f"insert into {tabla_turno} ") for query in queries)
+    assert conn.committed
 
 
 def test_agendada_no_se_vuelve_a_contactar(client, monkeypatch):
