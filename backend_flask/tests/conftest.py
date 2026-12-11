@@ -65,9 +65,13 @@ class FakeConnection:
         self.rolled_back = False
         self.closed = False
         self.connection_id = connection_id
+        self.isolation_level = None
 
     def cursor(self, dictionary=False):
         return self._cursor
+
+    def start_transaction(self, isolation_level=None):
+        self.isolation_level = isolation_level
 
     def commit(self):
         self.committed = True

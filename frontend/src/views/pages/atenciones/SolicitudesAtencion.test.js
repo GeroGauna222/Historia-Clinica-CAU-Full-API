@@ -91,4 +91,24 @@ describe('SolicitudesAtencion', () => {
         await wrapper.get('[data-testid="fila-solicitud-1"]').trigger('click');
         expect(wrapper.get('[data-testid="btn-agendar"]').attributes('disabled')).toBeDefined();
     });
+
+    it('avisa y actualiza los huecos si otro operador reservó el horario', async () => {
+        atencionesService.listarHuecos
+            .mockResolvedValueOnce({ data: ['2026-12-04T09:00:00'] })
+            .mockResolvedValueOnce({ data: ['2026-12-04T09:30:00'] });
+        atencionesService.agendar.mockRejectedValueOnce({
+            response: { status: 409, data: { error: 'El horario elegido ya no está disponible' } }
+        });
+        const wrapper = mount(SolicitudesAtencion, { global: { plugins: [PrimeVue], stubs: { Dialog: DialogStub } } });
+        await flushPromises();
+        await wrapper.get('[data-testid="fila-solicitud-1"]').trigger('click');
+        await wrapper.get('[data-testid="btn-agendar"]').trigger('click');
+        await flushPromises();
+        await wrapper.get('[data-testid="hueco-2026-12-04T09:00:00"]').trigger('click');
+        await flushPromises();
+
+        expect(wrapper.get('[role="alert"]').text()).toBe('El horario elegido ya no está disponible');
+        expect(wrapper.find('[data-testid="hueco-2026-12-04T09:00:00"]').exists()).toBe(false);
+        expect(wrapper.get('[data-testid="hueco-2026-12-04T09:30:00"]').exists()).toBe(true);
+    });
 });
