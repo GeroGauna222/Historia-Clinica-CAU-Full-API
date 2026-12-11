@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import PrimeVue from 'primevue/config';
 
@@ -34,18 +34,42 @@ const solicitudPendiente = {
 
 describe('SolicitudesAtencion', () => {
     beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date(2026, 11, 2, 12));
         atencionesService.listar.mockResolvedValue({ data: [solicitudPendiente] });
         atencionesService.listarHuecos.mockResolvedValue({ data: ['2026-12-04T09:00:00'] });
         atencionesService.agendar.mockResolvedValue({ data: { estado: 'agendada', turno_id: 9 } });
     });
 
+    afterEach(() => vi.useRealTimers());
+
     it('abre la solicitud en un dialogo centrado', async () => {
         const wrapper = mount(SolicitudesAtencion, { global: { plugins: [PrimeVue], stubs: { Dialog: DialogStub } } });
         await flushPromises();
-        await wrapper.get('[data-testid="fila-solicitud-1"]').trigger('click');
+        await wrapper.get('[data-testid="fila-solicitud-1"] button').trigger('click');
         expect(wrapper.get('[data-testid="dialogo-solicitud"]').isVisible()).toBe(true);
+        expect(wrapper.text()).toContain('Datos cargados');
         expect(wrapper.text()).toContain('Dolor de rodilla');
         expect(wrapper.text()).toContain('Motivo');
+        expect(wrapper.text()).toContain('Sin preferencia de horario');
+    });
+
+    it('distingue los cuatro estados con texto y color', async () => {
+        const estados = [
+            ['pendiente', 'Pendiente', 'warn'],
+            ['contactada', 'Contactada', 'info'],
+            ['agendada', 'Agendada', 'success'],
+            ['descartada', 'Descartada', 'danger']
+        ];
+        atencionesService.listar.mockResolvedValue({ data: estados.map(([estado], index) => ({ ...solicitudPendiente, id: index + 1, estado })) });
+        const wrapper = mount(SolicitudesAtencion, { global: { plugins: [PrimeVue], stubs: { Dialog: DialogStub } } });
+        await flushPromises();
+
+        estados.forEach(([, etiqueta, severidad], index) => {
+            const tag = wrapper.get(`[data-testid="fila-solicitud-${index + 1}"] .p-tag`);
+            expect(tag.text()).toBe(etiqueta);
+            expect(tag.classes()).toContain(`p-tag-${severidad}`);
+        });
     });
 
     it('agendar manda el horario elegido', async () => {

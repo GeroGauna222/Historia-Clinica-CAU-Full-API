@@ -2,8 +2,18 @@
 import { computed, onMounted, ref } from 'vue';
 import Button from 'primevue/button';
 import Dialog from 'primevue/dialog';
+import Tag from 'primevue/tag';
+import EmptyState from '@/components/ui/EmptyState.vue';
+import PageHeader from '@/components/ui/PageHeader.vue';
 import AgendaHuecos from './AgendaHuecos.vue';
 import atencionesService from '@/service/atencionesService';
+
+const ESTADOS_SOLICITUD = {
+    pendiente: { etiqueta: 'Pendiente', color: 'warn' },
+    contactada: { etiqueta: 'Contactada', color: 'info' },
+    agendada: { etiqueta: 'Agendada', color: 'success' },
+    descartada: { etiqueta: 'Descartada', color: 'danger' }
+};
 
 const ETIQUETAS_RESPUESTA = {
     motivo: 'Motivo',
@@ -37,6 +47,8 @@ const ETIQUETAS_ARCHIVO = {
 };
 
 const solicitudes = ref([]);
+const cargando = ref(true);
+const errorCarga = ref('');
 const abierta = ref(false);
 const seleccion = ref(null);
 const huecos = ref([]);
@@ -57,7 +69,7 @@ const ficha = computed(() => {
         ['Obra social', item.cobertura],
         ['Número de cobertura', item.nro_certificado],
         ['Destino', item.destino],
-        ['Horario preferido', textoFecha(item.horario_preferido_inicio)]
+        ['Horario preferido', item.especialidad_codigo ? textoFecha(item.horario_preferido_inicio) || 'Sin preferencia de horario' : '']
     ].filter(([, valor]) => valor);
 });
 
@@ -104,8 +116,15 @@ async function descargar(archivo) {
 }
 
 async function cargar() {
-    const respuesta = await atencionesService.listar();
-    solicitudes.value = respuesta.data;
+    errorCarga.value = '';
+    try {
+        const respuesta = await atencionesService.listar();
+        solicitudes.value = respuesta.data;
+    } catch {
+        errorCarga.value = 'No se pudieron cargar las solicitudes.';
+    } finally {
+        cargando.value = false;
+    }
 }
 
 const puedeSemanaAnterior = computed(() => semanaAgenda.value > lunesIso(new Date()));
@@ -179,74 +198,120 @@ async function agendar(horario) {
 </script>
 
 <template>
-    <div class="p-6 md:p-8">
-        <div class="bg-card shadow-xl rounded-2xl p-6">
-            <h1 class="text-3xl font-bold text-color mb-6">Solicitudes</h1>
-            <table class="w-full">
-                <thead>
-                    <tr class="text-left text-muted-color">
-                        <th class="p-3">Paciente</th>
-                        <th class="p-3">DNI</th>
-                        <th class="p-3">Especialidad</th>
-                        <th class="p-3">Estado</th>
+    <div class="p-3 sm:p-6 md:p-8">
+        <PageHeader title="Solicitudes de atención" />
+        <div class="overflow-hidden rounded-xl border border-surface bg-card">
+            <p v-if="cargando" class="p-4 text-sm text-muted-color" role="status">Cargando solicitudes…</p>
+            <p v-if="errorCarga" class="p-4 text-sm text-status-sin-aviso-fg" role="alert">{{ errorCarga }}</p>
+            <table v-if="solicitudes.length" class="w-full text-sm">
+                <thead class="border-b border-surface bg-ground text-left text-muted-color">
+                    <tr>
+                        <th scope="col" class="px-3 py-3 font-semibold sm:px-5">Paciente</th>
+                        <th scope="col" class="hidden px-4 py-3 font-semibold sm:table-cell">DNI</th>
+                        <th scope="col" class="hidden px-4 py-3 font-semibold sm:table-cell">Especialidad</th>
+                        <th scope="col" class="px-3 py-3 font-semibold sm:px-5">Estado</th>
                     </tr>
                 </thead>
-                <tbody>
-                    <tr v-for="item in solicitudes" :key="item.id" :data-testid="`fila-solicitud-${item.id}`" class="border-t border-surface cursor-pointer" @click="abrir(item)">
-                        <td class="p-3">{{ item.apellido }} {{ item.nombre }}</td>
-                        <td class="p-3">{{ item.dni }}</td>
-                        <td class="p-3">{{ item.especialidad || 'Sin especialidad' }}</td>
-                        <td class="p-3">{{ item.estado }}</td>
+                <tbody class="divide-y divide-line">
+                    <tr
+                        v-for="item in solicitudes"
+                        :key="item.id"
+                        :data-testid="`fila-solicitud-${item.id}`"
+                        class="cursor-pointer transition-colors hover:bg-ground focus-within:bg-ground motion-reduce:transition-none"
+                        @click="abrir(item)"
+                    >
+                        <th scope="row" class="px-3 py-3 text-left sm:px-5">
+                            <button
+                                type="button"
+                                class="inline-flex min-h-8 items-center gap-2 rounded px-1 text-left font-semibold text-color hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                                @click.stop="abrir(item)"
+                            >
+                                <span class="[overflow-wrap:anywhere]">{{ item.apellido }} {{ item.nombre }}</span>
+                                <i class="pi pi-chevron-right text-xs text-muted-color" aria-hidden="true" />
+                            </button>
+                            <span class="block px-1 text-xs font-normal text-muted-color [overflow-wrap:anywhere] sm:hidden">
+                                {{ item.dni }} · {{ item.especialidad || 'Sin especialidad' }}
+                            </span>
+                        </th>
+                        <td class="hidden px-4 py-3 tabular-nums text-muted-color sm:table-cell">{{ item.dni }}</td>
+                        <td class="hidden px-4 py-3 text-color [overflow-wrap:anywhere] sm:table-cell">{{ item.especialidad || 'Sin especialidad' }}</td>
+                        <td class="px-3 py-3 sm:px-5">
+                            <Tag
+                                :value="ESTADOS_SOLICITUD[item.estado]?.etiqueta || item.estado"
+                                :severity="ESTADOS_SOLICITUD[item.estado]?.color || 'secondary'"
+                                rounded
+                            />
+                        </td>
                     </tr>
                 </tbody>
             </table>
+            <EmptyState v-else-if="!cargando && !errorCarga" title="Todavía no hay solicitudes" />
         </div>
 
         <Dialog
             v-model:visible="abierta"
             modal
-            header="Solicitud"
-            :style="{ width: '44rem' }"
-            :pt="{ mask: { style: 'backdrop-filter: blur(6px)' } }"
+            header="Detalle de la solicitud"
+            :style="{ width: '46rem', maxWidth: 'calc(100vw - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }"
+            :pt="{ mask: { style: 'backdrop-filter: blur(6px)' }, content: { class: 'min-h-0 overscroll-contain' }, footer: { class: 'flex-wrap gap-2' } }"
             data-testid="dialogo-solicitud"
         >
-            <div v-if="seleccion" class="max-h-[70vh] overflow-y-auto flex flex-col gap-4 pr-1">
-                <div>
-                    <p class="font-bold text-color text-xl">{{ seleccion.apellido }} {{ seleccion.nombre }}</p>
-                    <p class="text-muted-color">{{ seleccion.especialidad || 'Sin especialidad' }} · {{ seleccion.estado }}</p>
-                </div>
-                <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div v-for="[etiqueta, valor] in ficha" :key="etiqueta">
-                        <dt class="text-muted-color text-sm">{{ etiqueta }}</dt>
-                        <dd class="text-color">{{ valor }}</dd>
+            <div v-if="seleccion" class="flex flex-col gap-5">
+                <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 rounded-xl border border-surface bg-ground p-4">
+                    <div class="flex min-w-0 items-center gap-3">
+                        <span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden="true">
+                            <i class="pi pi-user" />
+                        </span>
+                        <div class="min-w-0 [overflow-wrap:anywhere]">
+                            <p class="text-xl font-semibold leading-tight text-color">{{ seleccion.apellido }} {{ seleccion.nombre }}</p>
+                            <p class="mt-1 text-sm text-muted-color">{{ seleccion.especialidad || 'Sin especialidad' }}</p>
+                        </div>
                     </div>
-                </dl>
-                <div>
-                    <h2 class="font-medium mb-2">Lo que cargó</h2>
-                    <p v-if="respuestasVisibles.length === 0" class="text-muted-color">Todavía no completó el pedido de la especialidad.</p>
-                    <dl v-else class="flex flex-col gap-3">
-                        <div v-for="fila in respuestasVisibles" :key="fila.etiqueta">
-                            <dt class="text-muted-color text-sm">{{ fila.etiqueta }}</dt>
-                            <dd class="text-color whitespace-pre-wrap">{{ fila.valor }}</dd>
+                    <Tag
+                        :value="ESTADOS_SOLICITUD[seleccion.estado]?.etiqueta || seleccion.estado"
+                        :severity="ESTADOS_SOLICITUD[seleccion.estado]?.color || 'secondary'"
+                        rounded
+                    />
+                </div>
+                <section v-if="ficha.length">
+                    <h2 class="mb-2 text-sm font-semibold text-color">Ficha del paciente</h2>
+                    <dl class="grid grid-cols-1 gap-x-4 gap-y-3 rounded-xl border border-surface p-3 sm:grid-cols-2 sm:p-4">
+                        <div v-for="[etiqueta, valor] in ficha" :key="etiqueta" class="min-w-0">
+                            <dt class="text-xs text-muted-color">{{ etiqueta }}</dt>
+                            <dd class="mt-0.5 text-sm font-medium text-color [overflow-wrap:anywhere]">{{ valor }}</dd>
                         </div>
                     </dl>
-                </div>
-                <div v-if="seleccion.archivos?.length">
-                    <h2 class="font-medium mb-2">Archivos</h2>
-                    <div class="flex flex-col gap-2">
+                </section>
+                <section>
+                    <h2 class="mb-2 text-sm font-semibold text-color">Datos cargados</h2>
+                    <p v-if="respuestasVisibles.length === 0" class="rounded-lg bg-ground p-3 text-sm text-muted-color">Todavía no completó el pedido de la especialidad.</p>
+                    <dl v-else class="divide-y divide-line rounded-xl border border-surface bg-ground px-3 sm:px-4">
+                        <div v-for="fila in respuestasVisibles" :key="fila.etiqueta" class="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)] sm:gap-4">
+                            <dt class="text-sm text-muted-color">{{ fila.etiqueta }}</dt>
+                            <dd class="whitespace-pre-wrap text-sm text-color [overflow-wrap:anywhere]">{{ fila.valor }}</dd>
+                        </div>
+                    </dl>
+                </section>
+                <section v-if="seleccion.archivos?.length">
+                    <h2 class="mb-2 text-sm font-semibold text-color">Archivos adjuntos</h2>
+                    <div class="grid gap-2 sm:grid-cols-2">
                         <Button
                             v-for="archivo in seleccion.archivos"
                             :key="archivo.id"
                             type="button"
                             severity="secondary"
                             outlined
-                            icon="pi pi-download"
-                            :label="`${ETIQUETAS_ARCHIVO[archivo.campo] || 'Archivo'} · ${archivo.nombre_original}`"
+                            class="min-w-0"
                             @click="descargar(archivo)"
-                        />
+                        >
+                            <i class="pi pi-download shrink-0" aria-hidden="true" />
+                            <span class="min-w-0 text-left leading-snug [overflow-wrap:anywhere]">
+                                {{ ETIQUETAS_ARCHIVO[archivo.campo] || 'Archivo' }} · {{ archivo.nombre_original }}
+                            </span>
+                        </Button>
                     </div>
-                </div>
-                <p v-if="aviso">{{ aviso }}</p>
+                </section>
+                <p v-if="aviso" class="rounded-lg border border-status-presente-border bg-status-presente-bg p-3 text-sm text-status-presente-fg" role="status">{{ aviso }}</p>
                 <AgendaHuecos
                     v-if="mostrandoAgenda"
                     :huecos="huecos"
