@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import Button from 'primevue/button';
 
 const props = defineProps({
@@ -7,13 +7,18 @@ const props = defineProps({
     modelValue: { type: String, default: '' },
     semana: { type: String, required: true },
     puedeAnterior: { type: Boolean, default: false },
-    puedeSiguiente: { type: Boolean, default: false }
+    puedeSiguiente: { type: Boolean, default: false },
+    permiteSinPreferencia: { type: Boolean, default: false },
+    cargando: { type: Boolean, default: false },
+    errorCarga: { type: String, default: '' }
 });
 
 const emit = defineEmits(['update:modelValue', 'anterior', 'siguiente']);
 
 const NOMBRES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const fechaCompleta = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+const diaElegido = ref('');
 
 const dias = computed(() => {
     const lunes = fechaLocal(props.semana);
@@ -26,10 +31,9 @@ const dias = computed(() => {
             nombre,
             numero: fecha.getDate(),
             clave,
-            esHoy: clave === hoy,
+            fecha,
             horas: props.huecos
                 .filter((iso) => String(iso).startsWith(clave))
-                .slice()
                 .sort()
                 .map((iso) => ({ iso, label: String(iso).slice(11, 16) }))
         };
@@ -47,6 +51,28 @@ const titulo = computed(() => {
 });
 
 const hayHuecos = computed(() => dias.value.some((dia) => dia.horas.length));
+const diaActivo = computed(
+    () =>
+        dias.value.find((dia) => dia.clave === diaElegido.value) ||
+        dias.value.find((dia) => props.modelValue.startsWith(dia.clave)) ||
+        dias.value.find((dia) => dia.horas.length)
+);
+const franjas = computed(() => {
+    const horas = diaActivo.value?.horas || [];
+    return [
+        { nombre: 'Mañana', horas: horas.filter(({ label }) => label < '12:00') },
+        { nombre: 'Tarde', horas: horas.filter(({ label }) => label >= '12:00') }
+    ].filter((franja) => franja.horas.length);
+});
+const horarioElegido = computed(() => {
+    if (!props.modelValue) return '';
+    return `${fechaCompleta.format(fechaLocal(props.modelValue.slice(0, 10)))} · ${props.modelValue.slice(11, 16)}`;
+});
+
+function cantidadHorarios(dia) {
+    if (!dia.horas.length) return 'Sin horarios';
+    return dia.horas.length === 1 ? '1 horario' : `${dia.horas.length} horarios`;
+}
 
 function fechaLocal(iso) {
     const [anio, mes, dia] = String(iso).split('-').map(Number);
@@ -61,34 +87,91 @@ function ymd(fecha) {
 </script>
 
 <template>
-    <div class="flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-2">
-            <Button type="button" icon="pi pi-chevron-left" rounded text :disabled="!puedeAnterior" aria-label="Semana anterior" @click="emit('anterior')" />
-            <p class="font-medium text-color">{{ titulo }}</p>
-            <Button type="button" icon="pi pi-chevron-right" rounded text :disabled="!puedeSiguiente" aria-label="Semana siguiente" @click="emit('siguiente')" />
+    <section class="flex min-w-0 flex-col gap-3 rounded-xl border border-surface bg-ground p-3 sm:p-4" aria-label="Horario">
+        <h2 class="text-lg font-semibold text-color">Elegí un horario</h2>
+        <div class="grid grid-cols-[auto_1fr_auto] items-center gap-2">
+            <Button
+                type="button"
+                icon="pi pi-chevron-left"
+                outlined
+                class="min-h-11 min-w-11"
+                :disabled="!puedeAnterior || cargando"
+                aria-label="Semana anterior"
+                @click="emit('anterior')"
+            />
+            <p class="text-center text-sm font-semibold text-color" aria-live="polite">{{ titulo }}</p>
+            <Button
+                type="button"
+                icon="pi pi-chevron-right"
+                outlined
+                class="min-h-11 min-w-11"
+                :disabled="!puedeSiguiente || cargando"
+                aria-label="Semana siguiente"
+                @click="emit('siguiente')"
+            />
         </div>
-        <p v-if="!hayHuecos" class="text-muted-color text-sm text-center py-6">No hay horarios libres en los que este equipo atienda esta semana.</p>
-        <div v-else class="flex gap-2 overflow-x-auto pb-1">
-            <section v-for="dia in dias" :key="dia.clave" class="min-w-[7rem] flex-1">
-                <header class="text-center mb-2">
-                    <p class="text-xs uppercase tracking-wide text-muted-color">{{ dia.nombre }}</p>
-                    <p class="text-lg font-medium" :class="dia.esHoy ? 'text-primary' : 'text-color'">{{ dia.numero }}</p>
-                </header>
-                <div v-if="dia.horas.length" class="flex flex-col gap-1.5">
+
+        <div :aria-busy="cargando">
+            <p v-if="cargando" class="py-3 text-sm text-muted-color" role="status">Cargando horarios…</p>
+            <p v-else-if="errorCarga" class="py-3 text-sm text-status-sin-aviso-fg" role="status">{{ errorCarga }}</p>
+            <p v-else-if="!hayHuecos" class="py-3 text-sm text-muted-color" role="status">No hay horarios disponibles esta semana.</p>
+            <template v-else>
+                <div class="grid grid-cols-2 gap-2 min-[360px]:grid-cols-3 sm:grid-cols-5" role="group" aria-label="Días de la semana">
                     <button
-                        v-for="hora in dia.horas"
-                        :key="hora.iso"
+                        v-for="dia in dias"
+                        :key="dia.clave"
                         type="button"
-                        :data-testid="`hueco-${hora.iso}`"
-                        class="rounded-lg border px-2 py-1.5 text-sm"
-                        :class="modelValue === hora.iso ? 'bg-primary text-primary-contrast border-primary' : 'bg-card text-color border-surface'"
-                        @click="emit('update:modelValue', hora.iso)"
+                        :data-testid="`dia-${dia.clave}`"
+                        :aria-label="`${fechaCompleta.format(dia.fecha)}, ${cantidadHorarios(dia)}`"
+                        :aria-pressed="diaActivo?.clave === dia.clave"
+                        class="flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-2 hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        :class="diaActivo?.clave === dia.clave ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-surface bg-card'"
+                        @click="diaElegido = dia.clave"
                     >
-                        {{ hora.label }}
+                        <span class="text-sm font-semibold" :class="diaActivo?.clave === dia.clave ? 'text-primary' : 'text-color'">{{ dia.nombre }} {{ dia.numero }}</span>
+                        <span class="text-xs text-muted-color">{{ cantidadHorarios(dia) }}</span>
                     </button>
                 </div>
-                <p v-else class="text-center text-xs text-muted-color py-3">Sin huecos</p>
-            </section>
+                <p v-if="!franjas.length" class="pt-3 text-sm text-muted-color" role="status">Este día no tiene horarios disponibles.</p>
+                <div v-for="franja in franjas" :key="franja.nombre" class="mt-3">
+                    <h3 class="mb-2 text-xs font-semibold text-muted-color">{{ franja.nombre }}</h3>
+                    <div class="grid grid-cols-3 gap-2 sm:grid-cols-4" role="group" :aria-label="franja.nombre">
+                        <button
+                            v-for="hora in franja.horas"
+                            :key="hora.iso"
+                            type="button"
+                            :data-testid="`hueco-${hora.iso}`"
+                            :aria-label="`${fechaCompleta.format(diaActivo.fecha)}, ${hora.label}`"
+                            :aria-pressed="modelValue === hora.iso"
+                            class="flex min-h-11 items-center justify-center gap-1 rounded-lg border px-1 text-sm font-semibold tabular-nums hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                            :class="modelValue === hora.iso ? 'border-primary bg-primary/10 text-primary ring-1 ring-primary' : 'border-surface bg-card text-color'"
+                            @click="emit('update:modelValue', hora.iso)"
+                        >
+                            <i v-if="modelValue === hora.iso" class="pi pi-check text-xs" aria-hidden="true" />
+                            {{ hora.label }}
+                        </button>
+                    </div>
+                </div>
+            </template>
         </div>
-    </div>
+
+        <div v-if="permiteSinPreferencia || horarioElegido" class="flex flex-col gap-2 border-t border-surface pt-3">
+            <p v-if="horarioElegido" data-testid="horario-elegido" class="text-sm font-medium text-color" role="status">
+                <i class="pi pi-check mr-1 text-primary" aria-hidden="true" />
+                {{ horarioElegido }}
+            </p>
+            <button
+                v-if="permiteSinPreferencia"
+                type="button"
+                data-testid="sin-preferencia"
+                :aria-pressed="!modelValue"
+                class="flex min-h-11 items-center gap-2 rounded-lg border bg-card px-3 text-left text-sm font-medium hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                :class="modelValue ? 'border-surface text-color' : 'border-primary text-primary'"
+                @click="emit('update:modelValue', '')"
+            >
+                <i :class="modelValue ? 'pi pi-circle' : 'pi pi-check-circle'" aria-hidden="true" />
+                Sin preferencia de horario
+            </button>
+        </div>
+    </section>
 </template>

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import Button from 'primevue/button';
 import Checkbox from 'primevue/checkbox';
 import InputText from 'primevue/inputtext';
@@ -54,6 +54,10 @@ const archivoOrden = ref(null);
 const archivoComplementarios = ref(null);
 const huecos = ref([]);
 const hueco = ref('');
+const cargandoHuecos = ref(false);
+const errorHuecos = ref('');
+const enviando = ref(false);
+const tituloConfirmacion = ref(null);
 const semana = ref(lunesDe(new Date()));
 const error = ref('');
 const sexos = [
@@ -185,26 +189,35 @@ async function guardarDatos() {
 async function elegirEspecialidad(item) {
     codigo.value = item.codigo;
     hueco.value = '';
+    semana.value = lunesDe(new Date());
     error.value = '';
     paso.value = 'pedido';
     await cargarHuecos();
 }
 
 async function cargarHuecos() {
-    const respuesta = await atencionesService.listarHuecos(codigo.value, ymd(semana.value), token.value);
-    huecos.value = respuesta.data;
+    cargandoHuecos.value = true;
+    errorHuecos.value = '';
+    huecos.value = [];
+    try {
+        const respuesta = await atencionesService.listarHuecos(codigo.value, ymd(semana.value), token.value);
+        huecos.value = respuesta.data;
+    } catch {
+        errorHuecos.value = 'No se pudieron cargar los horarios.';
+    } finally {
+        cargandoHuecos.value = false;
+    }
 }
 
 async function moverSemana(dias) {
     const siguiente = new Date(semana.value);
     siguiente.setDate(siguiente.getDate() + dias);
     semana.value = siguiente;
-    hueco.value = '';
     await cargarHuecos();
 }
 
 function armarRespuestas() {
-    const base = { horario_inicio: hueco.value };
+    const base = hueco.value ? { horario_inicio: hueco.value } : {};
     if (esMotivo.value) return { ...base, motivo: motivo.value.trim() };
     if (esOrdenSimple.value || esRpg.value) {
         const respuestas = { ...base, orden_medica: ordenMedica.value };
@@ -222,27 +235,30 @@ function armarRespuestas() {
 }
 
 async function enviar() {
+    if (!puedeEnviar.value || enviando.value) return;
     error.value = '';
-    if (!hueco.value) {
-        error.value = 'Elegí un horario.';
-        return;
-    }
+    const horarioPreferido = hueco.value;
     const form = new FormData();
     form.append('especialidad_codigo', codigo.value);
     form.append('respuestas', JSON.stringify(armarRespuestas()));
     if (archivoOrden.value) form.append(esBiomecanica.value ? 'orden_derivacion' : 'orden', archivoOrden.value);
     if (archivoComplementarios.value) form.append('estudios_complementarios', archivoComplementarios.value);
+    enviando.value = true;
     try {
         await atencionesService.enviar(solicitudId.value, form, token.value);
         paso.value = 'lista';
+        await nextTick();
+        tituloConfirmacion.value?.focus();
     } catch (fallo) {
-        if (fallo.response?.status === 409) {
-            error.value = 'Ese horario se ocupó. Elegí otro hueco libre.';
-            hueco.value = '';
+        if (horarioPreferido && fallo.response?.status === 409 && fallo.response.data?.error === 'El horario elegido ya no está disponible') {
+            error.value = 'Ese horario se ocupó. Elegí otro o enviá la solicitud sin preferencia.';
+            if (hueco.value === horarioPreferido) hueco.value = '';
             await cargarHuecos();
             return;
         }
         error.value = fallo.response?.data?.error || 'No se pudo enviar la solicitud.';
+    } finally {
+        enviando.value = false;
     }
 }
 
@@ -368,22 +384,28 @@ function cerrar() {
                     <Select v-model="estadoActual" :options="estados" optionLabel="label" optionValue="value" placeholder="Estado actual" fluid />
                     <Textarea v-model="textos.detalles" rows="3" autoResize placeholder="Detalles" fluid />
                 </div>
-                <p class="bg-status-con-aviso-bg text-status-con-aviso-fg border border-status-con-aviso-border rounded-lg p-3">Este horario todavía no está tomado. Queda sujeto a disponibilidad.</p>
                 <AgendaHuecos
                     v-model="hueco"
                     :huecos="huecos"
                     :semana="ymd(semana)"
+                    :cargando="cargandoHuecos"
+                    :error-carga="errorHuecos"
                     :puede-anterior="!esSemanaActual"
                     :puede-siguiente="puedeSemanaSiguiente"
+                    permite-sin-preferencia
                     @anterior="moverSemana(-7)"
                     @siguiente="moverSemana(7)"
                 />
-                <p v-if="error" class="text-status-sin-aviso-fg">{{ error }}</p>
-                <Button data-testid="btn-enviar" label="Enviar solicitud" :disabled="!puedeEnviar" @click="enviar" />
+                <p v-if="hueco" class="text-sm text-muted-color">El horario elegido queda sujeto a disponibilidad.</p>
+                <p v-if="error" class="text-status-sin-aviso-fg" role="alert">{{ error }}</p>
+                <Button data-testid="btn-enviar" label="Enviar solicitud" :disabled="!puedeEnviar" :loading="enviando" @click="enviar" />
             </div>
 
             <div v-else class="bg-card border border-surface shadow-xl rounded-2xl p-6 flex flex-col gap-4">
-                <p class="bg-status-presente-bg text-status-presente-fg rounded-lg p-4">Solicitud enviada. El turno no está tomado.</p>
+                <h1 ref="tituloConfirmacion" tabindex="-1" class="text-2xl font-semibold">Solicitud enviada</h1>
+                <p class="text-muted-color">
+                    Gracias por confiar en nosotros. Nos comunicaremos a la brevedad para avanzar con su turno. Esté atento, por favor, a su correo electrónico y WhatsApp.
+                </p>
                 <div class="flex flex-wrap gap-2">
                     <Button label="Pedir otra especialidad" @click="otraEspecialidad" />
                     <Button label="Cerrar visita" severity="secondary" outlined @click="cerrar" />
